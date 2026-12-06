@@ -56,12 +56,21 @@ pub enum PeekStyle {
     JumpPeek,
 }
 
-/// Shared feedback and base materials for peek defense targets.
+/// Shared feedback and wall materials for peek defense (cached across rounds).
 #[derive(Resource)]
 pub struct PeekMaterials {
-    pub target: Handle<StandardMaterial>,
     pub headshot: Handle<StandardMaterial>,
     pub despawn: Handle<StandardMaterial>,
+    pub wall: Handle<StandardMaterial>,
+}
+
+/// Visual feedback state kept separate from `PeekTarget` so per-frame timer ticks
+/// do not invalidate `Changed<PeekVisualState>`.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PeekVisualState {
+    Normal,
+    Headshot,
+    Despawn,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,10 +104,10 @@ pub struct PeekTarget {
 }
 
 #[derive(Component)]
-pub struct LeftWall;
+pub struct PeekLeftWall;
 
 #[derive(Component)]
-pub struct RightWall;
+pub struct PeekRightWall;
 
 #[derive(Component)]
 pub struct PeekExerciseEntity;

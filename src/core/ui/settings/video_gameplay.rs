@@ -1,44 +1,8 @@
 use bevy_egui::egui::{self, Align, Layout};
 
-use crate::core::config::{Settings, WindowMode};
+use crate::core::config::{MsaaMode, Settings, WindowMode};
 use crate::core::ui::widgets;
-use super::components::{self, ROW_HEIGHT, SettingsCategory};
-
-pub fn render_video_card(
-    ui: &mut egui::Ui,
-    width: f32,
-    height: f32,
-    settings: &mut Settings,
-) {
-    components::settings_card(
-        ui,
-        width,
-        height,
-        SettingsCategory::Video,
-        "VIDEO",
-        |ui| {
-            video_controls(ui, settings);
-        },
-    );
-}
-
-pub fn render_gameplay_card(
-    ui: &mut egui::Ui,
-    width: f32,
-    height: f32,
-    settings: &mut Settings,
-) {
-    components::settings_card(
-        ui,
-        width,
-        height,
-        SettingsCategory::Gameplay,
-        "GAMEPLAY",
-        |ui| {
-            gameplay_controls(ui, settings);
-        },
-    );
-}
+use super::components::{self, ROW_HEIGHT};
 
 pub fn video_controls(ui: &mut egui::Ui, settings: &mut Settings) {
     components::toggle_row(ui, "VSync", &mut settings.video.vsync);
@@ -53,13 +17,13 @@ pub fn video_controls(ui: &mut egui::Ui, settings: &mut Settings) {
                 egui::Label::new(
                     egui::RichText::new("Window mode")
                         .size(13.0)
-                        .color(widgets::TEXT_WEAK),
+                        .color(widgets::text_weak()),
                 )
                 .truncate(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("window_mode")
-                    .selected_text(format!("{:?}", settings.video.window_mode))
+                    .selected_text(settings.video.window_mode.as_str())
                     .width(120.0)
                     .show_ui(ui, |ui| {
                         for mode in [
@@ -70,8 +34,33 @@ pub fn video_controls(ui: &mut egui::Ui, settings: &mut Settings) {
                             ui.selectable_value(
                                 &mut settings.video.window_mode,
                                 mode,
-                                format!("{mode:?}"),
+                                mode.as_str(),
                             );
+                        }
+                    });
+            });
+        },
+    );
+
+    ui.allocate_ui_with_layout(
+        egui::vec2(row_w, ROW_HEIGHT),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new("MSAA")
+                        .size(13.0)
+                        .color(widgets::text_weak()),
+                )
+                .truncate(),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("msaa_mode")
+                    .selected_text(settings.video.msaa.as_str())
+                    .width(120.0)
+                    .show_ui(ui, |ui| {
+                        for mode in [MsaaMode::Off, MsaaMode::Sample2, MsaaMode::Sample4] {
+                            ui.selectable_value(&mut settings.video.msaa, mode, mode.as_str());
                         }
                     });
             });

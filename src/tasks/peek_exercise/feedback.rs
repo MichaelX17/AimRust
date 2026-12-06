@@ -1,8 +1,10 @@
 use bevy::prelude::*;
 
-use crate::core::hit::{CoverWall, Miss, TargetHit};
+use crate::core::hit::{Miss, TargetHit};
 use crate::core::hit_zone::HitZone;
 use crate::core::score::RoundScore;
+use crate::props::targets::{TargetGlowShell, TargetMaterial, TargetStrokeShell};
+
 use super::types::*;
 
 pub fn handle_shots(
@@ -10,12 +12,12 @@ pub fn handle_shots(
     mut misses: MessageReader<Miss>,
     state: Res<PeekExerciseState>,
     mut score: ResMut<RoundScore>,
-    mut targets: Query<&mut PeekTarget>,
+    mut targets: Query<(&mut PeekTarget, &mut PeekVisualState)>,
 ) {
     for hit in hits.read() {
         if hit.hit_zone == Some(HitZone::Head)
             && let Some(entity) = state.active_target
-            && let Ok(mut target) = targets.get_mut(entity)
+            && let Ok((mut target, mut visual)) = targets.get_mut(entity)
             && !matches!(target.phase, PeekPhase::Feedback { .. } | PeekPhase::Done)
         {
             score.points += 10;
@@ -24,9 +26,10 @@ pub fn handle_shots(
                 timer: Timer::from_seconds(0.3, TimerMode::Once),
                 is_headshot: true,
             };
+            *visual = PeekVisualState::Headshot;
         } else if hit.hit_zone == Some(HitZone::Body)
             && let Some(entity) = state.active_target
-            && let Ok(target) = targets.get(entity)
+            && let Ok((target, _)) = targets.get(entity)
             && !matches!(target.phase, PeekPhase::Feedback { .. } | PeekPhase::Done)
         {
             score.points -= 2;
@@ -39,32 +42,31 @@ pub fn handle_shots(
     }
 }
 
+/// Updates only the direct children of targets whose `PeekVisualState` actually transitioned.
 pub fn sync_target_mesh_material(
-    peek_materials: Res<PeekMaterials>,
-    targets: Query<&PeekTarget>,
-    mut meshes: Query<(Entity, &mut MeshMaterial3d<StandardMaterial>), Without<CoverWall>>,
-    parents: Query<&ChildOf>,
+    target_material: Res<TargetMaterial>,
+    peek_materials: Option<Res<PeekMaterials>>,
+    targets: Query<(&PeekVisualState, &Children), Changed<PeekVisualState>>,
+    mut meshes: Query<
+        &mut MeshMaterial3d<StandardMaterial>,
+        (Without<TargetGlowShell>, Without<TargetStrokeShell>),
+    >,
 ) {
-    for (entity, mut mat_handle) in &mut meshes {
-        let mut curr = entity;
-        while let Ok(child_of) = parents.get(curr) {
-            let parent = child_of.parent();
-            if let Ok(target) = targets.get(parent) {
-                let desired = match target.phase {
-                    PeekPhase::Feedback {
-                        is_headshot: true, ..
-                    } => &peek_materials.headshot,
-                    PeekPhase::Feedback {
-                        is_headshot: false, ..
-                    } => &peek_materials.despawn,
-                    _ => &peek_materials.target,
-                };
-                if mat_handle.0 != *desired {
-                    *mat_handle = MeshMaterial3d(desired.clone());
-                }
-                break;
+    let Some(peek_materials) = peek_materials else {
+        return;
+    };
+    for (visual, children) in &targets {
+        let desired = match visual {
+            PeekVisualState::Headshot => &peek_materials.headshot,
+            PeekVisualState::Despawn => &peek_materials.despawn,
+            PeekVisualState::Normal => &target_material.0,
+        };
+        for child in children.iter() {
+            if let Ok(mut mat_handle) = meshes.get_mut(child)
+                && mat_handle.0 != *desired
+            {
+                *mat_handle = MeshMaterial3d(desired.clone());
             }
-            curr = parent;
         }
     }
 }

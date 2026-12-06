@@ -2,8 +2,7 @@
 
 use bevy::prelude::*;
 
-use crate::core::hit_zone::ReactionTimer;
-use crate::props::targets::{TargetMaterial, spawn_capsule_target, spawn_sphere};
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_capsule_target, spawn_sphere};
 use crate::world::superflicks_arena::{LEVEL_Y, LEVEL1_LEDGE_RADIUS, LEVEL1_LEDGE_YS};
 
 use super::types::*;
@@ -49,31 +48,47 @@ fn orb_spec(phase: usize) -> OrbSpec {
 pub fn spawn_phase_targets(
     phase: usize,
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     state: &mut SuperFlicksState,
     rng: &mut SuperFlicksRng,
 ) {
     match phase {
         0 => {
-            // Strictly 1 strafing bot on EVERY one of the 5 Level 1 lines
-            let mut occupied = Vec::with_capacity(PHASE1_TARGET_COUNT);
+            let mut occupied = [Vec3::ZERO; PHASE1_TARGET_COUNT];
             for tier in 0..PHASE1_TARGET_COUNT {
-                let pos = spawn_phase1_bot(commands, meshes, material, rng, tier, &occupied);
+                let pos = spawn_phase1_bot(
+                    commands,
+                    target_meshes,
+                    material,
+                    rng,
+                    tier,
+                    &occupied[..tier],
+                );
                 state.phase1_last_pos[tier] = Some(pos);
-                occupied.push(pos);
+                occupied[tier] = pos;
             }
         }
         1 | 2 => {
-            let count = if phase == 1 { PHASE2_TARGET_COUNT } else { PHASE3_TARGET_COUNT };
-            let mut occupied = Vec::with_capacity(count);
-            for _ in 0..count {
-                let pos = spawn_phase2_or_3_orb(phase, commands, meshes, material, rng, &occupied);
-                occupied.push(pos);
+            let count = if phase == 1 {
+                PHASE2_TARGET_COUNT
+            } else {
+                PHASE3_TARGET_COUNT
+            };
+            let mut occupied = [Vec3::ZERO; PHASE3_TARGET_COUNT];
+            for i in 0..count {
+                let pos = spawn_phase2_or_3_orb(
+                    phase,
+                    commands,
+                    target_meshes,
+                    material,
+                    rng,
+                    &occupied[..i],
+                );
+                occupied[i] = pos;
             }
         }
         _ => {
-            // Let `tick_phase4_turrets` immediately fire from turrets in front of player's live view
             state.phase4_launch_timer = 0.0;
         }
     }
@@ -83,25 +98,26 @@ pub fn spawn_phase_targets(
 pub fn spawn_replacement_target(
     phase: usize,
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     rng: &mut SuperFlicksRng,
     occupied: &[Vec3],
     vacated: Vec3,
 ) {
-    let mut avoid = Vec::with_capacity(occupied.len() + 1);
-    avoid.extend_from_slice(occupied);
-    avoid.push(vacated);
+    let mut avoid = [Vec3::ZERO; PHASE3_TARGET_COUNT + 2];
+    let n = occupied.len().min(PHASE3_TARGET_COUNT + 1);
+    avoid[..n].copy_from_slice(&occupied[..n]);
+    avoid[n] = vacated;
 
     if phase == 1 || phase == 2 {
-        spawn_phase2_or_3_orb(phase, commands, meshes, material, rng, &avoid);
+        spawn_phase2_or_3_orb(phase, commands, target_meshes, material, rng, &avoid[..=n]);
     }
 }
 
 /// Spawns a Phase 1 fast strafing capsule bot on `LEVEL1_LEDGE_YS[tier]`.
 pub fn spawn_phase1_bot(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     rng: &mut SuperFlicksRng,
     tier: usize,
@@ -110,20 +126,22 @@ pub fn spawn_phase1_bot(
     let tier_idx = tier.min(LEVEL1_LEDGE_YS.len() - 1);
     let ledge_y = LEVEL1_LEDGE_YS[tier_idx];
     let half_arc = PHASE1_LEDGE_HALF_DEGS[tier_idx].to_radians();
+    let min_sep = LEVEL1_LEDGE_RADIUS * PHASE1_MIN_ANGLE_SEP;
+    let min_sep_sq = min_sep * min_sep;
 
-    let mut best_angle = rng.gen_range(-half_arc, half_arc);
-    let mut best_sep = -1.0f32;
+    let mut best_angle = 0.0f32;
+    let mut best_sep_sq = -1.0f32;
 
     for _ in 0..48 {
         let cand_angle = rng.gen_range(-half_arc, half_arc);
         let cand_pos = cylindrical_pos(LEVEL1_LEDGE_RADIUS, cand_angle, ledge_y);
-        let min_dist = min_distance(cand_pos, avoid);
-        if min_dist >= LEVEL1_LEDGE_RADIUS * PHASE1_MIN_ANGLE_SEP {
+        let min_dist_sq = min_distance_sq(cand_pos, avoid, best_sep_sq);
+        if min_dist_sq >= min_sep_sq {
             best_angle = cand_angle;
             break;
         }
-        if min_dist > best_sep {
-            best_sep = min_dist;
+        if min_dist_sq > best_sep_sq {
+            best_sep_sq = min_dist_sq;
             best_angle = cand_angle;
         }
     }
@@ -132,7 +150,7 @@ pub fn spawn_phase1_bot(
     let speed = rng.gen_range(PHASE1_ANGULAR_SPEED_MIN, PHASE1_ANGULAR_SPEED_MAX) * rng.gen_sign();
     let hold = rng.gen_range(PHASE1_STRAFE_HOLD_MIN, PHASE1_STRAFE_HOLD_MAX);
 
-    let root = spawn_capsule_target(commands, meshes, material.0.clone(), pos);
+    let root = spawn_capsule_target(commands, target_meshes, material.0.clone(), pos);
     commands.entity(root).insert((
         Transform::from_translation(pos).looking_at(Vec3::new(0.0, ledge_y, 0.0), Vec3::Y),
         SuperFlicksEntity,
@@ -155,7 +173,7 @@ pub fn spawn_phase1_bot(
 fn spawn_phase2_or_3_orb(
     phase: usize,
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     rng: &mut SuperFlicksRng,
     avoid: &[Vec3],
@@ -164,7 +182,7 @@ fn spawn_phase2_or_3_orb(
     let (dist, angle, y) = sample_orb_coords(rng, spec, avoid);
     let pos = cylindrical_pos(dist, angle, y);
 
-    let entity = spawn_sphere(commands, meshes, material, pos, spec.radius, None);
+    let entity = spawn_sphere(commands, target_meshes, material, pos, spec.radius, None);
     let mut ecmd = commands.entity(entity);
     ecmd.insert((
         SuperFlicksEntity,
@@ -172,7 +190,6 @@ fn spawn_phase2_or_3_orb(
             phase,
             hit_offset_y: 0.0,
         },
-        ReactionTimer::new(),
     ));
 
     if phase == 1 {
@@ -195,22 +212,19 @@ fn spawn_phase2_or_3_orb(
 }
 
 fn sample_orb_coords(rng: &mut SuperFlicksRng, spec: OrbSpec, avoid: &[Vec3]) -> (f32, f32, f32) {
-    let mut best = (
-        rng.gen_range(spec.dist_min, spec.dist_max),
-        rng.gen_range(-spec.yaw_half, spec.yaw_half),
-        spec.floor_y + rng.gen_range(spec.y_min, spec.y_max),
-    );
-    let mut best_sep = -1.0f32;
+    let min_sep_sq = spec.min_sep * spec.min_sep;
+    let mut best = (spec.dist_min, 0.0f32, spec.floor_y + spec.y_min);
+    let mut best_sep_sq = -1.0f32;
     for _ in 0..80 {
         let d = rng.gen_range(spec.dist_min, spec.dist_max);
         let a = rng.gen_range(-spec.yaw_half, spec.yaw_half);
         let y = spec.floor_y + rng.gen_range(spec.y_min, spec.y_max);
-        let sep = min_distance(cylindrical_pos(d, a, y), avoid);
-        if sep >= spec.min_sep {
+        let sep_sq = min_distance_sq(cylindrical_pos(d, a, y), avoid, best_sep_sq);
+        if sep_sq >= min_sep_sq {
             return (d, a, y);
         }
-        if sep > best_sep {
-            best_sep = sep;
+        if sep_sq > best_sep_sq {
+            best_sep_sq = sep_sq;
             best = (d, a, y);
         }
     }
@@ -218,12 +232,20 @@ fn sample_orb_coords(rng: &mut SuperFlicksRng, spec: OrbSpec, avoid: &[Vec3]) ->
 }
 
 pub fn cylindrical_pos(radius: f32, angle: f32, y: f32) -> Vec3 {
-    Vec3::new(radius * angle.sin(), y, -radius * angle.cos())
+    let (sa, ca) = angle.sin_cos();
+    Vec3::new(radius * sa, y, -radius * ca)
 }
 
-fn min_distance(candidate: Vec3, points: &[Vec3]) -> f32 {
-    points
-        .iter()
-        .map(|p| candidate.distance(*p))
-        .fold(f32::INFINITY, f32::min)
+fn min_distance_sq(candidate: Vec3, points: &[Vec3], cutoff_sq: f32) -> f32 {
+    let mut min_sq = f32::INFINITY;
+    for &p in points {
+        let d2 = candidate.distance_squared(p);
+        if d2 < min_sq {
+            min_sq = d2;
+            if min_sq <= cutoff_sq {
+                break;
+            }
+        }
+    }
+    min_sq
 }

@@ -24,12 +24,6 @@ pub struct FlickEntity;
 #[derive(Component)]
 pub struct FlickTarget;
 
-#[derive(Component)]
-pub struct FlickPopParticle {
-    pub velocity: Vec3,
-    pub timer: Timer,
-}
-
 #[derive(Resource, Default)]
 pub struct FlickState {
     pub waiting: bool,

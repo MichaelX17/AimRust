@@ -1,9 +1,10 @@
 //! Movement systems for Phase 1 fast ledge-strafing bots (with infinite per-line respawn),
-//! Phase 2 wide-range sweeping orbs, and hit pop particles.
+//! Phase 2 wide-range sweeping orbs, and hit pop burst helper.
 
 use bevy::prelude::*;
 
-use crate::props::targets::TargetMaterial;
+use crate::props::particles::spawn_pop_burst;
+use crate::props::targets::{TargetMaterial, TargetMeshes};
 use crate::world::superflicks_arena::{LEVEL1_LEDGE_RADIUS, LEVEL1_LEDGE_YS};
 
 use super::spawning::{cylindrical_pos, spawn_phase1_bot};
@@ -40,17 +41,16 @@ pub fn move_phase1_bots(
         let tier = strafe.tier.min(LEVEL1_LEDGE_YS.len() - 1);
         let ledge_y = LEVEL1_LEDGE_YS[tier];
         let pos = cylindrical_pos(LEVEL1_LEDGE_RADIUS, strafe.angle, ledge_y);
-        *transform =
-            Transform::from_translation(pos).looking_at(Vec3::new(0.0, ledge_y, 0.0), Vec3::Y);
+        transform.translation = pos;
+        transform.rotation = Quat::from_rotation_y(std::f32::consts::PI - strafe.angle);
         state.phase1_last_pos[tier] = Some(pos);
     }
 }
 
-/// Guarantees infinite, instant respawns on every Level 1 line: whenever `core::hit` despawns
-/// a headshotted/bodyshotted capsule bot, its line immediately bursts particles and spawns a new bot.
+/// Guarantees infinite, instant respawns on every Level 1 line with zero per-frame heap allocations.
 pub fn maintain_phase1_lines(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut state: ResMut<SuperFlicksState>,
     mut rng: ResMut<SuperFlicksRng>,
@@ -61,12 +61,21 @@ pub fn maintain_phase1_lines(
     }
 
     let mut present = [false; PHASE1_TARGET_COUNT];
-    let mut occupied: Vec<Vec3> = Vec::with_capacity(PHASE1_TARGET_COUNT + 1);
+    let mut occupied = [Vec3::ZERO; PHASE1_TARGET_COUNT + 1];
+    let mut occupied_len = 0usize;
+
     for (tr, strafe) in &bots {
         if strafe.tier < PHASE1_TARGET_COUNT {
             present[strafe.tier] = true;
         }
-        occupied.push(tr.translation);
+        if occupied_len < PHASE1_TARGET_COUNT {
+            occupied[occupied_len] = tr.translation;
+            occupied_len += 1;
+        }
+    }
+
+    if present.iter().all(|&has_bot| has_bot) {
+        return;
     }
 
     for (tier, &has_bot) in present.iter().enumerate() {
@@ -74,29 +83,44 @@ pub fn maintain_phase1_lines(
             continue;
         }
 
-        let mut avoid = occupied.clone();
+        let mut avoid_len = occupied_len;
         if let Some(vacated) = state.phase1_last_pos[tier] {
             spawn_pop_particles(
                 &mut commands,
-                &mut meshes,
+                &target_meshes,
                 &material,
                 vacated + Vec3::Y * 0.95,
                 &mut rng,
             );
-            avoid.push(vacated);
+            occupied[avoid_len] = vacated;
+            avoid_len += 1;
         }
 
-        let new_pos = spawn_phase1_bot(&mut commands, &mut meshes, &material, &mut rng, tier, &avoid);
+        let new_pos = spawn_phase1_bot(
+            &mut commands,
+            &target_meshes,
+            &material,
+            &mut rng,
+            tier,
+            &occupied[..avoid_len],
+        );
         state.phase1_last_pos[tier] = Some(new_pos);
-        occupied.push(new_pos);
+        if occupied_len < PHASE1_TARGET_COUNT {
+            occupied[occupied_len] = new_pos;
+            occupied_len += 1;
+        }
     }
 }
 
 pub fn move_phase2_orbs(
     time: Res<Time>,
+    state: Res<SuperFlicksState>,
     mut rng: ResMut<SuperFlicksRng>,
     mut orbs: Query<(&mut Transform, &mut OrbSweep)>,
 ) {
+    if state.active_phase != 1 {
+        return;
+    }
     let dt = time.delta_secs();
     for (mut transform, mut sweep) in &mut orbs {
         sweep.change_timer -= dt;
@@ -133,44 +157,25 @@ pub fn move_phase2_orbs(
 /// Spawns 6 small pop particles tinted by `TargetMaterial` at a destroyed target's center.
 pub fn spawn_pop_particles(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     pos: Vec3,
     rng: &mut SuperFlicksRng,
 ) {
-    let particle_mesh = meshes.add(Sphere::new(0.032));
-    for _ in 0..6 {
-        let vx = rng.gen_range(-2.1, 2.1);
-        let vy = rng.gen_range(-1.2, 2.3);
-        let vz = rng.gen_range(-2.1, 2.1);
-
-        commands.spawn((
-            Mesh3d(particle_mesh.clone()),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
-            SuperFlicksPopParticle {
-                velocity: Vec3::new(vx, vy, vz),
-                timer: Timer::from_seconds(0.14, TimerMode::Once),
-            },
-            SuperFlicksEntity,
-        ));
-    }
-}
-
-pub fn update_pop_particles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut particles: Query<(Entity, &mut Transform, &mut SuperFlicksPopParticle)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut transform, mut particle) in &mut particles {
-        particle.timer.tick(time.delta());
-        if particle.timer.is_finished() {
-            commands.entity(entity).despawn();
-        } else {
-            transform.translation += particle.velocity * dt;
-            let frac = 1.0 - particle.timer.fraction();
-            transform.scale = Vec3::splat(frac);
-        }
-    }
+    let velocities = std::array::from_fn::<_, 6, _>(|_| {
+        Vec3::new(
+            rng.gen_range(-2.1, 2.1),
+            rng.gen_range(-1.2, 2.3),
+            rng.gen_range(-2.1, 2.1),
+        )
+    });
+    spawn_pop_burst(
+        commands,
+        target_meshes,
+        &material.0,
+        pos,
+        0.032,
+        0.14,
+        velocities,
+    );
 }

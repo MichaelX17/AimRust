@@ -4,19 +4,23 @@
 use bevy::prelude::*;
 
 use crate::core::camera::PlayerCamera;
-use crate::core::hit::TargetHit;
-use crate::core::hit_zone::ReactionTimer;
+use crate::core::hit::{GameplaySet, TargetHit};
 use crate::core::input::PlayerLook;
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, TaskInfo, task_playing, task_selected};
-use crate::props::targets::{TargetMaterial, spawn_sphere};
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo, task_playing, task_selected};
+use crate::props::environment::{BackboardAssets, spawn_backboard_wall};
+use crate::props::particles::spawn_pop_burst;
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 
 pub const INFO: TaskInfo = TaskInfo {
     id: "gridshot",
     name: "Gridshot",
     description: "3 targets on a 3x3 grid; hit to respawn",
     scoring: ScoringMode::Click,
+    arena: ArenaKind::Default,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 const CELLS: usize = 9;
@@ -26,7 +30,6 @@ const GRID_Z: f32 = -12.0;
 const RADIUS: f32 = 0.32;
 const TARGET_COUNT: usize = 3;
 
-// Backboard wall geometry on the Default arena
 const WALL_WIDTH: f32 = 16.0;
 const WALL_HEIGHT: f32 = 7.0;
 const WALL_DEPTH: f32 = 0.3;
@@ -37,12 +40,6 @@ struct GridshotEntity;
 
 #[derive(Component)]
 struct GridCell(usize);
-
-#[derive(Component)]
-struct GridshotPopParticle {
-    velocity: Vec3,
-    timer: Timer,
-}
 
 #[derive(Resource)]
 struct GridshotRng(u64);
@@ -87,10 +84,18 @@ impl Plugin for GridshotPlugin {
             )
             .add_systems(
                 Update,
-                (respawn_on_hit, update_pop_particles).run_if(task_playing(INFO.id)),
+                respawn_on_hit
+                    .in_set(GameplaySet::Scoring)
+                    .run_if(task_playing(INFO.id)),
             )
-            .add_systems(OnEnter(AppState::Results), cleanup)
-            .add_systems(OnEnter(AppState::Menu), cleanup);
+            .add_systems(
+                OnEnter(AppState::Results),
+                cleanup.run_if(task_selected(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Menu),
+                cleanup.run_if(task_selected(INFO.id)),
+            );
     }
 }
 
@@ -106,169 +111,126 @@ fn cell_position(cell: usize) -> Vec3 {
 
 fn spawn_target(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     cell: usize,
 ) {
     let entity = spawn_sphere(
         commands,
-        meshes,
+        target_meshes,
         material,
         cell_position(cell),
         RADIUS,
         None,
     );
-    commands
-        .entity(entity)
-        .insert((GridshotEntity, GridCell(cell), ReactionTimer::new()));
+    commands.entity(entity).insert((GridshotEntity, GridCell(cell)));
 }
 
-fn spawn_backboard_wall(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let backboard_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(0xD6, 0xD9, 0xDE),
-        perceptual_roughness: 0.92,
-        metallic: 0.01,
-        reflectance: 0.2,
-        ..default()
-    });
-
-    let shadow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(0x0a, 0x0c, 0x0f, 0x99),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 1.0,
-        metallic: 0.0,
-        ..default()
-    });
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH, WALL_HEIGHT, WALL_DEPTH))),
-        MeshMaterial3d(backboard_mat),
-        Transform::from_xyz(0.0, WALL_HEIGHT * 0.5, WALL_Z),
-        GridshotEntity,
-    ));
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH + 0.4, 0.002, 0.4))),
-        MeshMaterial3d(shadow_mat),
-        Transform::from_xyz(0.0, 0.0018, WALL_Z),
-        GridshotEntity,
-    ));
-}
-
-fn spawn_pop_particles(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    material: &TargetMaterial,
-    pos: Vec3,
-    rng: &mut GridshotRng,
-) {
-    let particle_mesh = meshes.add(Sphere::new(0.035));
-    for _ in 0..6 {
-        let vx = rng.gen_range(-2.0, 2.0);
-        let vy = rng.gen_range(-1.2, 2.2);
-        let vz = rng.gen_range(0.2, 2.0);
-
-        commands.spawn((
-            Mesh3d(particle_mesh.clone()),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
-            GridshotPopParticle {
-                velocity: Vec3::new(vx, vy, vz),
-                timer: Timer::from_seconds(0.14, TimerMode::Once),
-            },
-            GridshotEntity,
-        ));
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    backboard: Res<BackboardAssets>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<GridshotRng>,
     mut look: ResMut<PlayerLook>,
     mut cameras: Query<&mut Transform, With<PlayerCamera>>,
+    existing: Query<Entity, With<GridshotEntity>>,
 ) {
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
     *look = PlayerLook::default();
     if let Ok(mut cam_t) = cameras.single_mut() {
         cam_t.translation = Vec3::new(0.0, 1.7, 0.0);
         cam_t.rotation = Quat::IDENTITY;
     }
 
-    spawn_backboard_wall(&mut commands, &mut meshes, &mut materials);
+    let (wall, shadow) = spawn_backboard_wall(
+        &mut commands,
+        &backboard,
+        WALL_WIDTH,
+        WALL_HEIGHT,
+        WALL_DEPTH,
+        WALL_Z,
+    );
+    commands.entity(wall).insert(GridshotEntity);
+    commands.entity(shadow).insert(GridshotEntity);
 
     let mut occupied = [false; CELLS];
     for _ in 0..TARGET_COUNT {
-        let free: Vec<usize> = (0..CELLS).filter(|cell| !occupied[*cell]).collect();
-        if free.is_empty() {
+        let mut free = [0usize; CELLS];
+        let mut count = 0;
+        for (cell, &used) in occupied.iter().enumerate() {
+            if !used {
+                free[count] = cell;
+                count += 1;
+            }
+        }
+        if count == 0 {
             break;
         }
-        let cell = free[(rng.next_u64() % free.len() as u64) as usize];
+        let cell = free[(rng.next_u64() % count as u64) as usize];
         occupied[cell] = true;
-        spawn_target(&mut commands, &mut meshes, &material, cell);
+        spawn_target(&mut commands, &target_meshes, &material, cell);
     }
 }
 
 fn respawn_on_hit(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<GridshotRng>,
     mut hits: MessageReader<TargetHit>,
-    targets: Query<(Entity, &Transform, &GridCell), With<GridshotEntity>>,
+    mut targets: Query<(Entity, &mut Transform, &mut GridCell), With<GridshotEntity>>,
 ) {
     for hit in hits.read() {
-        let Some((_, hit_transform, hit_cell)) =
-            targets.iter().find(|(entity, _, _)| *entity == hit.entity)
-        else {
+        let Ok((_, hit_transform, hit_cell)) = targets.get(hit.entity) else {
             continue;
         };
         let hit_pos = hit_transform.translation;
         let vacated = hit_cell.0;
 
-        spawn_pop_particles(&mut commands, &mut meshes, &material, hit_pos, &mut rng);
+        let velocities = std::array::from_fn::<_, 6, _>(|_| {
+            Vec3::new(
+                rng.gen_range(-2.0, 2.0),
+                rng.gen_range(-1.2, 2.2),
+                rng.gen_range(0.2, 2.0),
+            )
+        });
+        spawn_pop_burst(
+            &mut commands,
+            &target_meshes,
+            &material.0,
+            hit_pos,
+            0.035,
+            0.14,
+            velocities,
+        );
 
-        // Cells still occupied by the other targets after this one is gone.
         let mut occupied = [false; CELLS];
         for (entity, _, cell) in &targets {
             if entity != hit.entity {
                 occupied[cell.0] = true;
             }
         }
-        // Never respawn on the cell that was just vacated: that spot must be
-        // used by a different spawn first.
-        let free: Vec<usize> = (0..CELLS)
-            .filter(|cell| !occupied[*cell] && *cell != vacated)
-            .collect();
-        if free.is_empty() {
+        let mut free = [0usize; CELLS];
+        let mut count = 0;
+        for (cell, &used) in occupied.iter().enumerate() {
+            if !used && cell != vacated {
+                free[count] = cell;
+                count += 1;
+            }
+        }
+        if count == 0 {
             continue;
         }
-        let cell = free[(rng.next_u64() % free.len() as u64) as usize];
+        let cell = free[(rng.next_u64() % count as u64) as usize];
 
-        commands.entity(hit.entity).despawn();
-        spawn_target(&mut commands, &mut meshes, &material, cell);
-    }
-}
-
-fn update_pop_particles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut particles: Query<(Entity, &mut Transform, &mut GridshotPopParticle)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut transform, mut particle) in &mut particles {
-        particle.timer.tick(time.delta());
-        if particle.timer.is_finished() {
-            commands.entity(entity).despawn();
-        } else {
-            transform.translation += particle.velocity * dt;
-            let frac = 1.0 - particle.timer.fraction();
-            transform.scale = Vec3::splat(frac);
+        if let Ok((_, mut transform, mut grid_cell)) = targets.get_mut(hit.entity) {
+            transform.translation = cell_position(cell);
+            grid_cell.0 = cell;
         }
     }
 }

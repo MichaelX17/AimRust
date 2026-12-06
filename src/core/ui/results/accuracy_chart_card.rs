@@ -1,9 +1,9 @@
-use bevy_egui::egui::{self, Color32, Pos2, Sense, Stroke, Vec2};
+use bevy_egui::egui::{self, Pos2, Sense, Stroke, Vec2};
 
 use super::components::{ResultsIcon, card_header};
 use crate::core::storage::TaskScores;
 use crate::core::ui::menu::chart;
-use crate::core::ui::widgets;
+use crate::core::ui::{theme, widgets};
 
 /// Point graph displaying the last 5 recorded accuracy percentages for the active task.
 pub fn render_accuracy_chart_card(
@@ -35,10 +35,10 @@ pub fn render_accuracy_chart_card(
         card_header(
             ui,
             ResultsIcon::Crosshair,
-            widgets::TARGET_YELLOW,
+            widgets::target_yellow(),
             "Last 5 Accuracy %",
             Some("Hit ratio per round"),
-            Some((&latest_str, widgets::TARGET_YELLOW)),
+            Some((&latest_str, widgets::target_yellow())),
         );
         ui.add_space(4.0);
 
@@ -52,7 +52,7 @@ pub fn render_accuracy_chart_card(
                 egui::Align2::CENTER_CENTER,
                 "No accuracy history yet",
                 egui::FontId::proportional(12.0),
-                widgets::TEXT_WEAK,
+                widgets::text_weak(),
             );
             return;
         }
@@ -61,9 +61,14 @@ pub fn render_accuracy_chart_card(
         let plot = chart::plot_rect(rect, 44.0);
         let max = 100.0;
 
-        let x_labels: Vec<String> = (0..n).map(|i| format!("R{}", i + 1)).collect();
-        let y_labels = chart::y_scale(max, 4, |v| format!("{}%", v.round() as i64));
-        chart::grid(&painter, plot, &y_labels, &x_labels, true);
+        const ROUND_LABELS: [&str; 28] = [
+            "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "R13",
+            "R14", "R15", "R16", "R17", "R18", "R19", "R20", "R21", "R22", "R23", "R24", "R25",
+            "R26", "R27", "R28",
+        ];
+        const Y_LABELS: [&str; 4] = ["100%", "67%", "33%", "0%"];
+        let x_labels = &ROUND_LABELS[..n.min(ROUND_LABELS.len())];
+        chart::grid(&painter, plot, &Y_LABELS, x_labels, true);
 
         let pts: Vec<Pos2> = values
             .iter()
@@ -79,18 +84,19 @@ pub fn render_accuracy_chart_card(
             .collect();
 
         if n >= 2 {
-            let curve: Vec<Pos2> = chart::smooth(&pts, 8)
-                .into_iter()
-                .map(|p| Pos2::new(p.x, p.y.clamp(plot.top(), plot.bottom())))
-                .collect();
+            let mut curve = chart::smooth(&pts, 5);
+            for p in &mut curve {
+                p.y = p.y.clamp(plot.top(), plot.bottom());
+            }
+            let hi = widgets::target_yellow();
             chart::area_fill(
                 &painter,
                 &curve,
                 plot.bottom(),
-                Color32::from_rgba_unmultiplied(255, 214, 10, 64),
-                Color32::from_rgba_unmultiplied(255, 214, 10, 0),
+                theme::with_alpha(hi, if theme::palette().dark_mode { 64 } else { 48 }),
+                theme::with_alpha(hi, 0),
             );
-            chart::glow_line(&painter, &curve, widgets::TARGET_YELLOW, 2.0);
+            chart::glow_line(&painter, curve, hi, 2.0);
         }
 
         for (i, p) in pts.iter().enumerate() {
@@ -99,9 +105,9 @@ pub fn render_accuracy_chart_card(
             painter.circle_filled(
                 *p,
                 r,
-                if is_last { Color32::WHITE } else { widgets::TARGET_YELLOW },
+                if is_last { theme::chart_line() } else { widgets::target_yellow() },
             );
-            painter.circle_stroke(*p, r, Stroke::new(1.5, widgets::TARGET_YELLOW_DIM));
+            painter.circle_stroke(*p, r, Stroke::new(1.5, widgets::target_yellow_dim()));
         }
 
         let focus = if n == 1 {
@@ -109,7 +115,7 @@ pub fn render_accuracy_chart_card(
         } else {
             match response.hover_pos() {
                 Some(m) if plot.expand2(Vec2::new(10.0, 24.0)).contains(m) => {
-                    let frac = ((m.x - plot.left()) / plot.width()).clamp(0.0, 1.0);
+                    let frac = ((m.x - plot.left()) / plot.width().max(1.0)).clamp(0.0, 1.0);
                     ((frac * (n - 1) as f32).round() as usize).min(n - 1)
                 }
                 _ => n - 1,

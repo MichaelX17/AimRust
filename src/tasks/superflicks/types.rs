@@ -111,13 +111,6 @@ pub struct BallisticOrb {
     pub radius: f32,
 }
 
-/// Short-lived hit burst particle that disperses and shrinks on target destruction.
-#[derive(Component)]
-pub struct SuperFlicksPopParticle {
-    pub velocity: Vec3,
-    pub timer: Timer,
-}
-
 /// Tracks active phase progression, elevator ascent, Phase 1 line positions, and Phase 4 turrets.
 #[derive(Resource)]
 pub struct SuperFlicksState {
@@ -131,6 +124,7 @@ pub struct SuperFlicksState {
     pub phase1_last_pos: [Option<Vec3>; PHASE1_TARGET_COUNT],
     pub phase4_launch_timer: f32,
     pub last_turret: Option<usize>,
+    pub killed_this_frame: Option<Entity>,
 }
 
 impl Default for SuperFlicksState {
@@ -146,6 +140,7 @@ impl Default for SuperFlicksState {
             phase1_last_pos: [None; PHASE1_TARGET_COUNT],
             phase4_launch_timer: 0.0,
             last_turret: None,
+            killed_this_frame: None,
         }
     }
 }

@@ -5,6 +5,9 @@ use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::sync::OnceLock;
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -39,8 +42,8 @@ pub struct DiscordIpcClient {
 
 impl DiscordIpcClient {
     /// Connects to a local Discord IPC socket/pipe and completes the v1 handshake.
-    pub fn connect(client_id: &str) -> io::Result<Self> {
-        let stream = open_transport()?;
+    pub fn connect(client_id: &str, shutdown: &AtomicBool) -> io::Result<Self> {
+        let stream = open_transport(shutdown)?;
         let mut client = Self { stream, nonce: 0 };
 
         let handshake = format!(r#"{{"v":1,"client_id":"{}"}}"#, escape_json(client_id));
@@ -84,10 +87,18 @@ impl DiscordIpcClient {
                         "Discord closed IPC connection",
                     ));
                 }
-                _ => return Ok(()),
+                _ => {
+                    if body.contains(r#""evt":"ERROR""#) {
+                        return Err(io::Error::other(format!("Discord IPC error: {body}")));
+                    }
+                    return Ok(());
+                }
             }
         }
-        Ok(())
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Discord IPC exceeded PING limit without reply",
+        ))
     }
 
     fn write_frame(&mut self, opcode: u32, payload: &[u8]) -> io::Result<()> {
@@ -122,37 +133,58 @@ impl DiscordIpcClient {
 }
 
 #[cfg(unix)]
-fn open_transport() -> io::Result<Transport> {
-    let mut dirs = Vec::new();
-    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR")
-        && !runtime_dir.is_empty()
-    {
-        let base = PathBuf::from(runtime_dir);
-        dirs.push(base.clone());
-        dirs.push(base.join("app/com.discordapp.Discord"));
-        dirs.push(base.join("app/com.discordapp.DiscordCanary"));
-        dirs.push(base.join("app/com.discordapp.DiscordPTB"));
-        dirs.push(base.join("snap.discord"));
-    }
-    for var in ["TMPDIR", "TMP", "TEMP"] {
-        if let Ok(val) = std::env::var(var)
-            && !val.is_empty()
+fn unix_socket_candidates() -> &'static [(PathBuf, [PathBuf; 10])] {
+    static CANDIDATES: OnceLock<Vec<(PathBuf, [PathBuf; 10])>> = OnceLock::new();
+    CANDIDATES.get_or_init(|| {
+        let mut dirs = Vec::new();
+        if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR")
+            && !runtime_dir.is_empty()
         {
-            let path = PathBuf::from(val);
-            if !dirs.contains(&path) {
-                dirs.push(path);
+            let base = PathBuf::from(runtime_dir);
+            dirs.push(base.clone());
+            dirs.push(base.join("app/com.discordapp.Discord"));
+            dirs.push(base.join("app/com.discordapp.DiscordCanary"));
+            dirs.push(base.join("app/com.discordapp.DiscordPTB"));
+            dirs.push(base.join("snap.discord"));
+        }
+        for var in ["TMPDIR", "TMP", "TEMP"] {
+            if let Ok(val) = std::env::var(var)
+                && !val.is_empty()
+            {
+                let path = PathBuf::from(val);
+                if !dirs.contains(&path) {
+                    dirs.push(path);
+                }
             }
         }
-    }
-    let tmp = PathBuf::from("/tmp");
-    if !dirs.contains(&tmp) {
-        dirs.push(tmp);
-    }
+        let tmp = PathBuf::from("/tmp");
+        if !dirs.contains(&tmp) {
+            dirs.push(tmp);
+        }
 
-    for dir in dirs {
-        for i in 0..10 {
-            let candidate = dir.join(format!("discord-ipc-{i}"));
-            if let Ok(stream) = UnixStream::connect(&candidate) {
+        dirs.into_iter()
+            .map(|dir| {
+                let sockets = std::array::from_fn(|i| dir.join(format!("discord-ipc-{i}")));
+                (dir, sockets)
+            })
+            .collect()
+    })
+}
+
+#[cfg(unix)]
+fn open_transport(shutdown: &AtomicBool) -> io::Result<Transport> {
+    for (dir, sockets) in unix_socket_candidates() {
+        if shutdown.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "shutdown"));
+        }
+        if !dir.is_dir() {
+            continue;
+        }
+        for candidate in sockets {
+            if shutdown.load(Ordering::Relaxed) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "shutdown"));
+            }
+            if let Ok(stream) = UnixStream::connect(candidate) {
                 let timeout = Some(Duration::from_secs(2));
                 let _ = stream.set_read_timeout(timeout);
                 let _ = stream.set_write_timeout(timeout);
@@ -168,8 +200,11 @@ fn open_transport() -> io::Result<Transport> {
 }
 
 #[cfg(windows)]
-fn open_transport() -> io::Result<Transport> {
+fn open_transport(shutdown: &AtomicBool) -> io::Result<Transport> {
     for i in 0..10 {
+        if shutdown.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "shutdown"));
+        }
         let pipe = format!(r"\\.\pipe\discord-ipc-{i}");
         if let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&pipe) {
             return Ok(file);
@@ -182,7 +217,7 @@ fn open_transport() -> io::Result<Transport> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn open_transport() -> io::Result<Transport> {
+fn open_transport(_shutdown: &AtomicBool) -> io::Result<Transport> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "Discord IPC unsupported on this platform",

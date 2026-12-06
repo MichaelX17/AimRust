@@ -1,24 +1,28 @@
 //! Discord Rich Presence integration for AimRust.
 //!
-//! Runs Discord Local IPC on a dedicated background thread so the main render/input loop
-//! never stalls. Configure your Discord Developer Portal Application ID via:
-//! 1. `AIMRUST_DISCORD_APP_ID` environment variable,
-//! 2. `discord_app_id.txt` inside the AimRust config directory, or
-//! 3. `DEFAULT_DISCORD_APP_ID` below.
+//! Runs Discord Local IPC on a dedicated background thread over a bounded channel so the main
+//! render/input loop never stalls and clean `OP_CLOSE` shutdown runs on exit.
 
+mod activity;
 mod ipc;
 
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use bevy::prelude::*;
 
+use crate::core::hit::GameplaySet;
 use crate::core::paths;
 use crate::core::round::RoundTimer;
-use crate::core::score::{RoundScore, click_accuracy, scoring_mode};
+use crate::core::score::RoundScore;
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, SelectedTask, TaskRegistry};
+use crate::core::task_api::{SelectedTask, TaskRegistry};
+use crate::core::ui::pause::PendingRestart;
 
+use activity::{build_activity, unix_now_secs};
 use ipc::{ActivityPayload, DiscordIpcClient};
 
 /// Discord Developer Portal Application ID for AimRust Rich Presence.
@@ -28,7 +32,8 @@ pub const DEFAULT_DISCORD_APP_ID: &str = "1575133841885102090";
 pub const LARGE_IMAGE_KEY: &str = "aim_rust_logo";
 pub const LARGE_IMAGE_TEXT: &str = "AimRust";
 
-const RECONNECT_INTERVAL: Duration = Duration::from_secs(10);
+const INITIAL_RECONNECT_INTERVAL: Duration = Duration::from_secs(10);
+const MAX_RECONNECT_INTERVAL: Duration = Duration::from_secs(60);
 
 pub struct DiscordPresencePlugin;
 
@@ -36,23 +41,30 @@ impl Plugin for DiscordPresencePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, init_discord_presence).add_systems(
             Update,
-            sync_discord_presence.run_if(resource_exists::<DiscordPresence>),
+            sync_discord_presence
+                .after(GameplaySet::RoundTick)
+                .run_if(resource_exists::<DiscordPresence>),
         );
     }
 }
 
 #[derive(Resource)]
 struct DiscordPresence {
-    tx: Sender<ActivityPayload>,
+    tx: Option<SyncSender<ActivityPayload>>,
+    shutdown: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
     session_start: u64,
     last_sent: Option<ActivityPayload>,
 }
 
-fn unix_now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+impl Drop for DiscordPresence {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+        self.tx.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 fn resolve_client_id() -> Option<String> {
@@ -88,15 +100,20 @@ fn init_discord_presence(mut commands: Commands) {
         return;
     };
 
-    let (tx, rx) = mpsc::channel::<ActivityPayload>();
+    let (tx, rx) = mpsc::sync_channel::<ActivityPayload>(16);
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let worker_shutdown = Arc::clone(&shutdown);
     let spawn_result = std::thread::Builder::new()
         .name("aimrust-discord-rpc".into())
-        .spawn(move || rpc_worker(client_id, rx));
+        .spawn(move || rpc_worker(client_id, rx, worker_shutdown));
 
-    if let Err(err) = spawn_result {
-        warn!("Failed to spawn Discord RPC worker thread: {err}");
-        return;
-    }
+    let worker = match spawn_result {
+        Ok(handle) => handle,
+        Err(err) => {
+            warn!("Failed to spawn Discord RPC worker thread: {err}");
+            return;
+        }
+    };
 
     let session_start = unix_now_secs();
     let initial = ActivityPayload {
@@ -107,33 +124,52 @@ fn init_discord_presence(mut commands: Commands) {
         large_image: LARGE_IMAGE_KEY,
         large_text: LARGE_IMAGE_TEXT,
     };
-    let _ = tx.send(initial.clone());
+    let _ = tx.try_send(initial.clone());
 
     commands.insert_resource(DiscordPresence {
-        tx,
+        tx: Some(tx),
+        shutdown,
+        worker: Some(worker),
         session_start,
         last_sent: Some(initial),
     });
 }
 
-fn rpc_worker(client_id: String, rx: mpsc::Receiver<ActivityPayload>) {
+fn rpc_worker(
+    client_id: String,
+    rx: mpsc::Receiver<ActivityPayload>,
+    shutdown: Arc<AtomicBool>,
+) {
     let mut client: Option<DiscordIpcClient> = None;
     let mut latest_activity: Option<ActivityPayload> = None;
+    let mut reconnect_wait = INITIAL_RECONNECT_INTERVAL;
 
     loop {
-        match rx.recv_timeout(RECONNECT_INTERVAL) {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        match rx.recv_timeout(reconnect_wait) {
             Ok(mut activity) => {
-                // Coalesce bursty state transitions to the most recent snapshot.
                 while let Ok(newer) = rx.try_recv() {
                     activity = newer;
                 }
                 latest_activity = Some(activity);
-                push_activity(&client_id, &mut client, latest_activity.as_ref());
+                push_activity(&client_id, &mut client, latest_activity.as_ref(), &shutdown);
+                if client.is_some() {
+                    reconnect_wait = INITIAL_RECONNECT_INTERVAL;
+                }
             }
             Err(RecvTimeoutError::Timeout) => {
-                // Periodically retry connecting if Discord started after AimRust.
-                if client.is_none() && latest_activity.is_some() {
-                    push_activity(&client_id, &mut client, latest_activity.as_ref());
+                if !shutdown.load(Ordering::Relaxed)
+                    && client.is_none()
+                    && latest_activity.is_some()
+                {
+                    push_activity(&client_id, &mut client, latest_activity.as_ref(), &shutdown);
+                    if client.is_some() {
+                        reconnect_wait = INITIAL_RECONNECT_INTERVAL;
+                    } else {
+                        reconnect_wait = (reconnect_wait * 2).min(MAX_RECONNECT_INTERVAL);
+                    }
                 }
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -149,13 +185,17 @@ fn push_activity(
     client_id: &str,
     client: &mut Option<DiscordIpcClient>,
     activity: Option<&ActivityPayload>,
+    shutdown: &AtomicBool,
 ) {
     let Some(activity) = activity else {
         return;
     };
+    if shutdown.load(Ordering::Relaxed) {
+        return;
+    }
 
     if client.is_none() {
-        match DiscordIpcClient::connect(client_id) {
+        match DiscordIpcClient::connect(client_id, shutdown) {
             Ok(connected) => *client = Some(connected),
             Err(_) => return,
         }
@@ -168,106 +208,40 @@ fn push_activity(
     }
 }
 
-fn task_display_name<'a>(registry: &'a TaskRegistry, selected: &'a SelectedTask) -> &'a str {
-    registry
-        .0
-        .iter()
-        .find(|t| t.id == selected.0)
-        .map(|t| t.name)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("Training")
-}
-
+#[allow(clippy::too_many_arguments)]
 fn sync_discord_presence(
     state: Res<State<AppState>>,
     selected: Res<SelectedTask>,
     registry: Res<TaskRegistry>,
     timer: Res<RoundTimer>,
     score: Res<RoundScore>,
+    pending_restart: Option<Res<PendingRestart>>,
     mut presence: ResMut<DiscordPresence>,
 ) {
     if !state.is_changed() && !selected.is_changed() {
         return;
     }
 
-    let task_name = task_display_name(&registry, &selected);
-    let now = unix_now_secs();
+    if *state.get() == AppState::Menu && pending_restart.is_some_and(|p| p.0) {
+        return;
+    }
 
-    let (details, state_text, start_timestamp, end_timestamp) = match *state.get() {
-        AppState::Menu => (
-            "In Main Menu".to_owned(),
-            "Ready to train".to_owned(),
-            Some(presence.session_start),
-            None,
-        ),
-        AppState::Settings => (
-            "Configuring Settings".to_owned(),
-            "Customizing loadout".to_owned(),
-            Some(presence.session_start),
-            None,
-        ),
-        AppState::TaskSelect => (
-            "Browsing Tasks".to_owned(),
-            "Choosing a scenario".to_owned(),
-            Some(presence.session_start),
-            None,
-        ),
-        AppState::TimeSelect => (
-            format!("Preparing {task_name}"),
-            "Selecting round duration".to_owned(),
-            Some(presence.session_start),
-            None,
-        ),
-        AppState::Countdown => (
-            format!("Starting {task_name}"),
-            "Get ready...".to_owned(),
-            Some(presence.session_start),
-            None,
-        ),
-        AppState::Playing => {
-            let remaining = timer.remaining.ceil().max(0.0) as u64;
-            let end = (remaining > 0).then_some(now.saturating_add(remaining));
-            let start = end.is_none().then_some(now);
-            (format!("Playing {task_name}"), "In Round".to_owned(), start, end)
-        }
-        AppState::Paused => (
-            format!("Paused — {task_name}"),
-            "Taking a breather".to_owned(),
-            None,
-            None,
-        ),
-        AppState::Results => {
-            let summary = if timer.doa_failed {
-                "DOA Failed".to_owned()
-            } else if scoring_mode(&registry, &selected) == ScoringMode::Click {
-                let acc = click_accuracy(&score);
-                format!("Score: {} • {acc:.0}% acc", score.points)
-            } else {
-                format!("Score: {}", score.points)
-            };
-            (
-                format!("Finished {task_name}"),
-                summary,
-                Some(presence.session_start),
-                None,
-            )
-        }
-    };
-
-    let next = ActivityPayload {
-        details,
-        state: state_text,
-        start_timestamp,
-        end_timestamp,
-        large_image: LARGE_IMAGE_KEY,
-        large_text: LARGE_IMAGE_TEXT,
-    };
+    let next = build_activity(
+        *state.get(),
+        &selected,
+        &registry,
+        &timer,
+        &score,
+        presence.session_start,
+    );
 
     if presence.last_sent.as_ref() == Some(&next) {
         return;
     }
 
-    if presence.tx.send(next.clone()).is_ok() {
+    if let Some(tx) = presence.tx.as_ref()
+        && tx.try_send(next.clone()).is_ok()
+    {
         presence.last_sent = Some(next);
     }
 }

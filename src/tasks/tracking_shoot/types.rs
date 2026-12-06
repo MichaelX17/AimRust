@@ -29,12 +29,6 @@ pub struct TrackingShootEntity;
 pub struct TrackingShootTarget;
 
 #[derive(Component)]
-pub struct TrackingShootPopParticle {
-    pub velocity: Vec3,
-    pub timer: Timer,
-}
-
-#[derive(Component)]
 pub struct TrackingShoot {
     pub velocity: Vec2,
     pub target_velocity: Vec2,

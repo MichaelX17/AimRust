@@ -1,11 +1,9 @@
-use bevy_egui::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
+use bevy_egui::egui::{self, Pos2, Rect, Sense, Vec2};
 
 use super::chart;
 use super::components::{self, CardIcon};
 use super::stats::DashStats;
-use crate::core::ui::widgets;
-
-const REPS_WHITE: Color32 = Color32::from_rgb(232, 240, 250);
+use crate::core::ui::{theme, widgets};
 
 /// Saturated target yellow (#FFD60A / #F5B700) = targets destroyed (hits),
 /// crisp white = daily reps (shots fired).
@@ -20,14 +18,15 @@ pub fn render_targets_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
         components::card_header(
             ui,
             CardIcon::Target,
-            widgets::TARGET_YELLOW,
+            widgets::target_yellow(),
             "Targets Destroyed",
             Some(subtitle),
             |ui| components::kpi(ui, &widgets::thousands(total as i64), None),
         );
+        let reps_col = theme::chart_line();
         ui.horizontal(|ui| {
-            components::legend_item(ui, widgets::TARGET_YELLOW, "Targets");
-            components::legend_item(ui, REPS_WHITE, "Reps");
+            components::legend_item(ui, widgets::target_yellow(), "Targets");
+            components::legend_item(ui, reps_col, "Reps");
         });
         ui.add_space(2.0);
 
@@ -43,7 +42,6 @@ pub fn render_targets_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
             .max()
             .unwrap_or(0) as f32;
         let max = chart::nice_max(peak * 1.08);
-        let x_labels: Vec<String> = stats.days.iter().map(|d| d.label.clone()).collect();
         let y_labels = chart::y_scale(max, 5, chart::axis_value);
 
         // Bars sit centered in 7 equal slots; labels use the same slots.
@@ -53,14 +51,14 @@ pub fn render_targets_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
             Pos2::new(plot.left() + slot_w * 0.5, plot.top()),
             Pos2::new(plot.right() - slot_w * 0.5, plot.bottom()),
         );
-        chart::grid(&painter, plot, &y_labels, &[], false);
-        for (i, label) in x_labels.iter().enumerate() {
+        chart::grid(&painter, plot, &y_labels, &[] as &[&str], false);
+        for (i, d) in stats.days.iter().enumerate() {
             painter.text(
                 Pos2::new(grid_plot.left() + slot_w * i as f32, plot.bottom() + 5.0),
                 egui::Align2::CENTER_TOP,
-                label,
+                &d.label,
                 egui::FontId::monospace(10.5),
-                widgets::TEXT_SUBTLE,
+                widgets::text_subtle(),
             );
         }
 
@@ -82,11 +80,11 @@ pub fn render_targets_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
         for (i, d) in stats.days.iter().enumerate() {
             let cx = grid_plot.left() + slot_w * i as f32;
             let yellow = if hovered_slot == Some(i) {
-                widgets::TARGET_YELLOW
+                widgets::target_yellow()
             } else {
-                widgets::TARGET_YELLOW_DIM
+                widgets::target_yellow_dim()
             };
-            for (k, (value, color)) in [(d.shots, REPS_WHITE), (d.hits, yellow)]
+            for (k, (value, color)) in [(d.shots, reps_col), (d.hits, yellow)]
                 .into_iter()
                 .enumerate()
             {

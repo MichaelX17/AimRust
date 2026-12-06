@@ -1,6 +1,30 @@
 use bevy::prelude::*;
 
+use crate::core::hit_zone::ReactionTimer;
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
+
 use super::types::*;
+
+pub fn spawn_single_target(
+    commands: &mut Commands,
+    target_meshes: &TargetMeshes,
+    material: &TargetMaterial,
+    pos: Vec3,
+    rng: &mut UltimateRng,
+) -> Entity {
+    let (max_radius, lifetime_sec) = sample_target_size(rng);
+    let entity = spawn_sphere(commands, target_meshes, material, pos, SPAWN_RADIUS, None);
+    commands.entity(entity).insert((
+        MultishotTarget {
+            lifetime: Timer::from_seconds(lifetime_sec, TimerMode::Once),
+            max_radius,
+            current_radius: SPAWN_RADIUS,
+        },
+        ReactionTimer::new(),
+        MultishotUltimateEntity,
+    ));
+    entity
+}
 
 pub fn sample_candidate_pos(rng: &mut UltimateRng) -> Vec3 {
     // Play area directly in front of the backboard wall (WALL_Z = -17.5, width 24m, height 8.5m):
@@ -15,8 +39,9 @@ pub fn sample_candidate_pos(rng: &mut UltimateRng) -> Vec3 {
 }
 
 pub fn pick_separated_pos(existing: &[Vec3], rng: &mut UltimateRng) -> Vec3 {
+    const MIN_SEP_SQ: f32 = MIN_TARGET_SEPARATION * MIN_TARGET_SEPARATION;
     let mut best_pos = Vec3::new(0.0, 2.5, -16.0);
-    let mut max_min_dist = -1.0f32;
+    let mut max_min_dist_sq = -1.0f32;
 
     for _ in 0..30 {
         let candidate = sample_candidate_pos(rng);
@@ -24,20 +49,23 @@ pub fn pick_separated_pos(existing: &[Vec3], rng: &mut UltimateRng) -> Vec3 {
             return candidate;
         }
 
-        let mut min_dist = f32::INFINITY;
+        let mut min_dist_sq = f32::INFINITY;
         for &ex in existing {
-            let dist = candidate.distance(ex);
-            if dist < min_dist {
-                min_dist = dist;
+            let d2 = candidate.distance_squared(ex);
+            if d2 < min_dist_sq {
+                min_dist_sq = d2;
+                if min_dist_sq <= max_min_dist_sq {
+                    break;
+                }
             }
         }
 
-        if min_dist >= MIN_TARGET_SEPARATION {
+        if min_dist_sq >= MIN_SEP_SQ {
             return candidate;
         }
 
-        if min_dist > max_min_dist {
-            max_min_dist = min_dist;
+        if min_dist_sq > max_min_dist_sq {
+            max_min_dist_sq = min_dist_sq;
             best_pos = candidate;
         }
     }
@@ -45,18 +73,17 @@ pub fn pick_separated_pos(existing: &[Vec3], rng: &mut UltimateRng) -> Vec3 {
     best_pos
 }
 
-/// Samples `(peak_radius, total_lifetime_secs)` matching Aimlabs Multishot Ultimate angular
-/// sizing and growth/shrink pace at Z ~ -16m.
+/// Samples `(peak_radius, total_lifetime_secs)` for Multishot Ultimate targets.
 pub fn sample_target_size(rng: &mut UltimateRng) -> (f32, f32) {
     let roll = rng.gen_f32();
     if roll < 0.35 {
-        // Small: peak radius 0.38m (~2.7 deg diameter), 3.0s lifetime
-        (0.38, 3.0)
+        // Small: peak radius 0.38m (~2.7 deg diameter), 5.0s lifetime
+        (0.38, 5.0)
     } else if roll < 0.75 {
-        // Medium: peak radius 0.48m (~3.4 deg diameter), 3.5s lifetime
-        (0.48, 3.5)
+        // Medium: peak radius 0.48m (~3.4 deg diameter), 5.0s lifetime
+        (0.48, 5.0)
     } else {
-        // Large: peak radius 0.60m (~4.3 deg diameter), 4.0s lifetime
-        (0.60, 4.0)
+        // Large: peak radius 0.60m (~4.3 deg diameter), 5.0s lifetime
+        (0.60, 5.0)
     }
 }

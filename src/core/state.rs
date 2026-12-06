@@ -6,6 +6,7 @@ use bevy::prelude::*;
 pub enum AppState {
     #[default]
     Menu,
+    Appearance,
     Settings,
     TaskSelect,
     TimeSelect,

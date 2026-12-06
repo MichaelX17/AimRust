@@ -2,11 +2,11 @@ use bevy_egui::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 
-use crate::core::hud::format_time;
+use crate::core::ui::hud::format_time;
 use crate::core::round::RoundTimer;
 use crate::core::score::RoundScore;
 use crate::core::task_api::ScoringMode;
-use crate::core::ui::widgets;
+use crate::core::ui::{fonts, widgets};
 
 pub struct SessionCardParams<'a> {
     pub task_name: &'a str,
@@ -72,8 +72,8 @@ pub fn render_session_card(ui: &mut egui::Ui, size: Vec2, params: SessionCardPar
             left_rect,
             "ACHIEVED SCORE",
             &achieved_str,
-            Color32::WHITE,
-            widgets::ACCENT_CYAN,
+            widgets::text(),
+            widgets::accent_cyan(),
             delta_badge(achieved_raw, highest_raw, new_best),
         );
 
@@ -83,15 +83,15 @@ pub fn render_session_card(ui: &mut egui::Ui, size: Vec2, params: SessionCardPar
             right_rect,
             "HIGHEST SCORE",
             &highest_str,
-            widgets::TARGET_YELLOW,
-            widgets::TARGET_YELLOW,
+            widgets::target_yellow(),
+            widgets::target_yellow(),
             Some((
                 if new_best {
                     "★ NEW RECORD".to_string()
                 } else {
                     "PERSONAL BEST".to_string()
                 },
-                widgets::TARGET_YELLOW,
+                widgets::target_yellow(),
             )),
         );
     });
@@ -112,11 +112,11 @@ fn render_top_meta(
     let p = ui.painter_at(rect);
 
     let (status_text, status_color) = if doa_failed {
-        ("HARDCORE FAILED (MISS)", widgets::NEGATIVE)
+        ("HARDCORE FAILED (MISS)", widgets::negative())
     } else if new_best {
-        ("NEW PERSONAL BEST", widgets::POSITIVE)
+        ("NEW PERSONAL BEST", widgets::positive())
     } else {
-        ("ROUND COMPLETE", widgets::TARGET_YELLOW)
+        ("ROUND COMPLETE", widgets::target_yellow())
     };
 
     let chip_w = if doa_failed { 174.0 } else { 150.0 };
@@ -141,7 +141,7 @@ fn render_top_meta(
         Align2::LEFT_CENTER,
         format!("{task_name}  ·  {}", format_time(duration)),
         FontId::monospace(12.5),
-        widgets::TEXT_SUBTLE,
+        widgets::text_subtle(),
     );
 
     // Compact grade pill on the far right
@@ -150,7 +150,7 @@ fn render_top_meta(
         Pos2::new(rect.right() - 78.0, rect.center().y - 12.0),
         Vec2::new(78.0, 24.0),
     );
-    p.rect_filled(grade_rect, CornerRadius::same(6), widgets::SURFACE_2);
+    p.rect_filled(grade_rect, CornerRadius::same(6), widgets::surface_2());
     p.rect_stroke(
         grade_rect,
         CornerRadius::same(6),
@@ -175,11 +175,11 @@ fn draw_hero_score_block(
     accent: Color32,
     badge: Option<(String, Color32)>,
 ) {
-    p.rect_filled(rect, CornerRadius::same(10), widgets::SURFACE_2);
+    p.rect_filled(rect, CornerRadius::same(10), widgets::surface_2());
     p.rect_stroke(
         rect,
         CornerRadius::same(10),
-        Stroke::new(1.0, widgets::BORDER),
+        Stroke::new(1.0, widgets::border()),
         StrokeKind::Inside,
     );
 
@@ -195,15 +195,15 @@ fn draw_hero_score_block(
         Pos2::new(x, rect.top() + 18.0),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(10.5),
-        widgets::TEXT_WEAK,
+        fonts::bold(10.0),
+        widgets::text_subtle(),
     );
 
     p.text(
         Pos2::new(x, rect.bottom() - 26.0),
         Align2::LEFT_CENTER,
         value,
-        FontId::monospace(32.0),
+        fonts::mono(32.0),
         value_color,
     );
 
@@ -212,7 +212,7 @@ fn draw_hero_score_block(
             Pos2::new(rect.right() - 14.0, rect.top() + 18.0),
             Align2::RIGHT_CENTER,
             text,
-            FontId::monospace(10.5),
+            fonts::mono(10.5),
             color,
         );
     }
@@ -220,7 +220,7 @@ fn draw_hero_score_block(
 
 fn delta_badge(achieved: i32, highest: i32, new_best: bool) -> Option<(String, Color32)> {
     if new_best {
-        return Some(("▲ NEW HIGH".to_string(), widgets::POSITIVE));
+        return Some(("▲ NEW HIGH".to_string(), widgets::positive()));
     }
     if highest <= 0 {
         return None;
@@ -228,9 +228,9 @@ fn delta_badge(achieved: i32, highest: i32, new_best: bool) -> Option<(String, C
     let diff = achieved - highest;
     let pct = (diff as f32 / highest as f32) * 100.0;
     if diff >= 0 {
-        Some((format!("▲ +{pct:.1}% vs PB"), widgets::POSITIVE))
+        Some((format!("▲ +{pct:.1}% vs PB"), widgets::positive()))
     } else {
-        Some((format!("▼ {pct:.1}% vs PB"), widgets::NEGATIVE))
+        Some((format!("▼ {pct:.1}% vs PB"), widgets::negative()))
     }
 }
 
@@ -241,30 +241,30 @@ fn calculate_grade(mode: ScoringMode, score: &RoundScore, duration: f32) -> (&'s
             let acc = if shots > 0 { score.hits as f32 / shots as f32 * 100.0 } else { 0.0 };
             let hps = if duration > 0.0 { score.hits as f32 / duration } else { 0.0 };
             if acc >= 95.0 && hps >= 2.0 {
-                ("S", widgets::TARGET_YELLOW)
+                ("S", widgets::target_yellow())
             } else if acc >= 90.0 && hps >= 1.5 {
-                ("A", widgets::ACCENT_CYAN)
+                ("A", widgets::accent_cyan())
             } else if acc >= 80.0 {
-                ("B", widgets::ACCENT_VIOLET)
+                ("B", widgets::accent_violet())
             } else if acc >= 70.0 {
-                ("C", widgets::TEXT_WEAK)
+                ("C", widgets::text_weak())
             } else {
-                ("D", widgets::NEGATIVE)
+                ("D", widgets::negative())
             }
         }
         ScoringMode::Tracking => {
             let round_ms = duration as f64 * 1000.0;
             let ratio = if round_ms > 0.0 { (score.tracking_ms / round_ms * 100.0) as f32 } else { 0.0 };
             if ratio >= 85.0 {
-                ("S", widgets::TARGET_YELLOW)
+                ("S", widgets::target_yellow())
             } else if ratio >= 70.0 {
-                ("A", widgets::ACCENT_CYAN)
+                ("A", widgets::accent_cyan())
             } else if ratio >= 55.0 {
-                ("B", widgets::ACCENT_VIOLET)
+                ("B", widgets::accent_violet())
             } else if ratio >= 40.0 {
-                ("C", widgets::TEXT_WEAK)
+                ("C", widgets::text_weak())
             } else {
-                ("D", widgets::NEGATIVE)
+                ("D", widgets::negative())
             }
         }
     }

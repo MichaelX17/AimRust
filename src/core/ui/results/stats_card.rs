@@ -1,11 +1,9 @@
-use bevy_egui::egui::{self, Color32, Vec2};
+use bevy_egui::egui::{self, Vec2};
 
 use super::components::{ResultsIcon, accent_metric_tile, card_header};
 use crate::core::score::RoundScore;
 use crate::core::storage::TaskScores;
-use crate::core::ui::widgets;
-
-const SHOTS_WHITE: Color32 = Color32::from_rgb(220, 232, 245);
+use crate::core::ui::{theme, widgets};
 
 /// Stylized Session Resume card showing:
 /// - AVG points from last 5 scores
@@ -66,7 +64,7 @@ pub fn render_stats_card(
         card_header(
             ui,
             ResultsIcon::Summary,
-            widgets::TARGET_YELLOW,
+            widgets::target_yellow(),
             "Session Resume",
             Some("5-round averages & current round totals"),
             None,
@@ -80,25 +78,25 @@ pub fn render_stats_card(
                 "Avg Points (Last 5)",
                 widgets::thousands(avg_points.round() as i64),
                 sample_label.clone(),
-                widgets::ACCENT_CYAN,
+                widgets::accent_cyan(),
             ),
             (
                 "Avg Accuracy (Last 5)",
                 format!("{avg_acc:.1}%"),
                 sample_label,
-                widgets::TARGET_YELLOW,
+                widgets::target_yellow(),
             ),
             (
                 "Hits",
                 widgets::thousands(hits as i64),
                 "Targets destroyed".to_string(),
-                widgets::POSITIVE,
+                widgets::positive(),
             ),
             (
                 "Shots",
                 widgets::thousands(shots as i64),
                 format!("Misses: {}", score.misses),
-                SHOTS_WHITE,
+                theme::chart_line(),
             ),
         ];
 

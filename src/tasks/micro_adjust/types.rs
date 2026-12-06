@@ -31,20 +31,6 @@ pub struct MicroAdjustEntity;
 #[derive(Component)]
 pub struct MicroAdjustTarget;
 
-#[derive(Component)]
-pub struct MicroAdjustPopParticle {
-    pub velocity: Vec3,
-    pub timer: Timer,
-}
-
-#[derive(Resource)]
-pub struct MicroAdjustAssets {
-    pub sphere_mesh: Handle<Mesh>,
-    pub particle_mesh: Handle<Mesh>,
-    pub target_material: Handle<StandardMaterial>,
-    pub particle_material: Handle<StandardMaterial>,
-}
-
 #[derive(Resource, Default)]
 pub struct MicroAdjustStats {
     pub targets_destroyed: u32,

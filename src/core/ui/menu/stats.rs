@@ -80,12 +80,12 @@ impl DashStats {
 
         let days: Vec<DayStat> = (0..7u64)
             .map(|i| {
-                let day = today + i - 6;
+                let day = (today + i).saturating_sub(6);
                 let (h, m) = rounds
                     .iter()
                     .filter(|r| r.unix_secs / DAY == day)
                     .fold((0, 0), |(h, m), r| (h + r.hits, m + r.misses));
-                let full = date_label(day * DAY);
+                let full = date_label(day.saturating_mul(DAY));
                 let label = if i == 0 {
                     full
                 } else {
@@ -132,7 +132,7 @@ impl DashStats {
             series: BASE
                 .iter()
                 .enumerate()
-                .map(|(i, v)| (now - (27 - i as u64) * DAY, *v))
+                .map(|(i, v)| (now.saturating_sub((27 - i as u64) * DAY), *v))
                 .collect(),
             days,
             task_hits: vec![350, 280, 220, 150],
@@ -148,5 +148,20 @@ impl DashStats {
     pub fn accuracy_pct(&self) -> f32 {
         let shots = self.hits + self.misses;
         if shots == 0 { 0.0 } else { self.hits as f32 / shots as f32 * 100.0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stats_handle_empty_and_zero_timestamp_safely() {
+        let stats = DashStats::from_scores(&Scores::default());
+        assert!(stats.sample);
+        assert_eq!(stats.days.len(), 7);
+        assert_eq!(date_label(0), "Jan 1");
+        let zero_sample = DashStats::sample(0, stats.days);
+        assert_eq!(zero_sample.series.len(), 28);
     }
 }

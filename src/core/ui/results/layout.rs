@@ -1,13 +1,13 @@
 use bevy_egui::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, Sense, Stroke,
-    StrokeKind, Vec2,
+    self, Align, CornerRadius, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 
 use crate::core::state::AppState;
-use crate::core::ui::widgets;
+use crate::core::ui::icons::{self, Icon};
+use crate::core::ui::{fonts, theme, widgets};
 
-pub const ACTIONS_HEIGHT: f32 = 46.0;
-pub const SECTION_GAP: f32 = 14.0;
+pub const ACTIONS_HEIGHT: f32 = 44.0;
+pub const SECTION_GAP: f32 = 16.0;
 
 pub fn render_twin_row(
     ui: &mut egui::Ui,
@@ -40,14 +40,15 @@ pub fn render_twin_row(
     render_right(&mut right_ui, Vec2::new(card_w, height));
 }
 
-/// Stylized Play Again & Go Menu action bar matching the dashboard & modal aesthetic.
+/// Stylized pill Play Again & Go Menu action bar with smooth hover animations.
 pub fn render_actions(
     ui: &mut egui::Ui,
     width: f32,
+    interactive: bool,
     next_state: &mut bevy::prelude::NextState<AppState>,
 ) {
     let gap = 14.0;
-    let btn_w = ((width - gap) * 0.5).clamp(150.0, 260.0);
+    let btn_w = ((width - gap) * 0.5).clamp(160.0, 260.0);
     let total_w = btn_w * 2.0 + gap;
     let side_pad = ((width - total_w) * 0.5).max(0.0);
 
@@ -57,115 +58,81 @@ pub fn render_actions(
             ui.add_space(side_pad);
         }
 
-        if menu_action_button(ui, Vec2::new(btn_w, ACTIONS_HEIGHT)).clicked() {
+        if action_pill(ui, Vec2::new(btn_w, ACTIONS_HEIGHT), interactive, false).clicked()
+            && interactive
+        {
             next_state.set(AppState::Menu);
         }
 
         ui.add_space(gap);
 
-        if play_again_button(ui, Vec2::new(btn_w, ACTIONS_HEIGHT)).clicked() {
+        if action_pill(ui, Vec2::new(btn_w, ACTIONS_HEIGHT), interactive, true).clicked()
+            && interactive
+        {
             next_state.set(AppState::Countdown);
         }
     });
 }
 
-fn play_again_button(ui: &mut egui::Ui, size: Vec2) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let fill = if response.is_pointer_button_down_on() {
-        widgets::TARGET_YELLOW_DIM
-    } else if response.hovered() {
-        Color32::from_rgb(255, 226, 70)
+fn action_pill(ui: &mut egui::Ui, size: Vec2, interactive: bool, primary: bool) -> egui::Response {
+    let sense = if interactive { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let response = if interactive {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
-        widgets::TARGET_YELLOW
+        response
+    };
+    let hover = ui
+        .ctx()
+        .animate_bool_responsive(response.id, interactive && response.hovered());
+
+    let (fill, border, fg) = if primary {
+        let bg = if !interactive {
+            theme::play_fill().gamma_multiply(0.55)
+        } else {
+            theme::lerp_color(theme::play_fill(), theme::play_fill_hover(), hover)
+        };
+        (bg, Stroke::NONE, theme::play_text())
+    } else {
+        let bg = theme::lerp_color(widgets::surface_2(), widgets::surface_hover(), hover);
+        let b = theme::lerp_color(widgets::border(), theme::border_hover(), hover);
+        (bg, Stroke::new(1.0, b), widgets::text())
     };
 
+    let cr = CornerRadius::same(theme::RADIUS_PILL);
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, CornerRadius::same(10), fill);
-
-    let fg = widgets::BG;
-    let label_galley = ui
-        .painter()
-        .layout_no_wrap("PLAY AGAIN".to_string(), FontId::proportional(14.0), fg);
-    let content_w = 18.0 + label_galley.size().x + 56.0;
-    let start_x = rect.center().x - content_w * 0.5;
-    let cy = rect.center().y;
-
-    // Play triangle icon
-    let ic = Pos2::new(start_x + 6.0, cy);
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            ic + Vec2::new(-4.0, -5.5),
-            ic + Vec2::new(5.5, 0.0),
-            ic + Vec2::new(-4.0, 5.5),
-        ],
-        fg,
-        Stroke::NONE,
-    ));
-
-    p.galley(
-        Pos2::new(start_x + 18.0, cy - label_galley.size().y * 0.5),
-        label_galley,
-        fg,
-    );
-
-    // Subtle SPACE keycap hint
-    let key_rect = Rect::from_center_size(Pos2::new(start_x + content_w - 22.0, cy), Vec2::new(44.0, 20.0));
-    p.rect_filled(key_rect, CornerRadius::same(4), fg.gamma_multiply(0.14));
-    p.text(key_rect.center(), Align2::CENTER_CENTER, "SPACE", FontId::monospace(9.5), fg);
-
-    response
-}
-
-fn menu_action_button(ui: &mut egui::Ui, size: Vec2) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let (fill, border) = if response.hovered() {
-        (widgets::SURFACE_HOVER, Color32::from_rgb(76, 86, 102))
-    } else {
-        (widgets::SURFACE_2, widgets::BORDER)
-    };
-
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, CornerRadius::same(10), fill);
-    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, border), StrokeKind::Inside);
-
-    let fg = widgets::TEXT;
-    let label_galley = ui
-        .painter()
-        .layout_no_wrap("GO MENU".to_string(), FontId::proportional(14.0), fg);
-    let content_w = 20.0 + label_galley.size().x + 44.0;
-    let start_x = rect.center().x - content_w * 0.5;
-    let cy = rect.center().y;
-
-    // 4-tile dashboard grid icon
-    let ic = Pos2::new(start_x + 6.0, cy);
-    for dx in [-4.5, 1.0] {
-        for dy in [-4.5, 1.0] {
-            p.rect_filled(
-                Rect::from_min_size(ic + Vec2::new(dx, dy), Vec2::splat(3.5)),
-                CornerRadius::same(1),
-                widgets::TEXT_WEAK,
-            );
-        }
+    p.rect_filled(rect, cr, fill);
+    if border != Stroke::NONE {
+        p.rect_stroke(rect, cr, border, StrokeKind::Inside);
     }
 
-    p.galley(
-        Pos2::new(start_x + 20.0, cy - label_galley.size().y * 0.5),
-        label_galley,
-        fg,
-    );
+    let (label, key, icon, key_w) = if primary {
+        ("Play Again", "SPACE", Icon::Play, 44.0)
+    } else {
+        ("Go Menu", "ESC", Icon::Dashboard, 32.0)
+    };
+    let font = if primary { fonts::bold(14.0) } else { fonts::medium(14.0) };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
+    let content_w = 22.0 + galley.size().x + 12.0 + key_w;
+    let start_x = rect.center().x - content_w * 0.5;
+    let cy = rect.center().y;
 
-    // Subtle ESC keycap hint
-    let key_rect = Rect::from_center_size(Pos2::new(start_x + content_w - 16.0, cy), Vec2::new(32.0, 20.0));
-    p.rect_filled(key_rect, CornerRadius::same(4), widgets::SURFACE);
-    p.rect_stroke(key_rect, CornerRadius::same(4), Stroke::new(1.0, widgets::BORDER), StrokeKind::Inside);
-    p.text(
-        key_rect.center(),
-        Align2::CENTER_CENTER,
-        "ESC",
-        FontId::monospace(9.5),
-        widgets::TEXT_WEAK,
+    let icon_col = if primary { fg } else { widgets::text_weak() };
+    icons::paint(&p, icon, pos2(start_x + 7.0, cy), 15.0, icon_col);
+    p.galley(pos2(start_x + 22.0, cy - galley.size().y * 0.5), galley, fg);
+
+    let key_rect = Rect::from_center_size(
+        pos2(start_x + content_w - key_w * 0.5, cy),
+        vec2(key_w, 20.0),
+    );
+    let key_bg = if primary { theme::with_alpha(fg, 32) } else { widgets::surface() };
+    theme::paint_keycap(
+        ui.painter_at(key_rect),
+        key_rect,
+        key,
+        key_bg,
+        if primary { fg } else { widgets::text_weak() },
+        !primary,
     );
 
     response

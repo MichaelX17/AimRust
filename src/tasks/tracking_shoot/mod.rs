@@ -6,12 +6,14 @@ pub mod types;
 use bevy::prelude::*;
 
 use crate::core::camera::PlayerCamera;
-use crate::core::hit::{TargetExpired, TargetHit};
+use crate::core::hit::{GameplaySet, TargetExpired, TargetHit};
 use crate::core::hit_zone::ReactionTimer;
 use crate::core::input::PlayerLook;
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, TaskInfo, task_playing, task_selected};
-use crate::props::targets::{TargetMaterial, spawn_sphere};
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo, task_playing, task_selected};
+use crate::props::environment::{BackboardAssets, spawn_backboard_wall};
+use crate::props::particles::spawn_pop_burst;
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 use types::*;
 
 pub const INFO: TaskInfo = TaskInfo {
@@ -19,7 +21,10 @@ pub const INFO: TaskInfo = TaskInfo {
     name: "Tracking: Shoot",
     description: "Track and shoot a short-lived moving target",
     scoring: ScoringMode::Click,
+    arena: ArenaKind::Default,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 pub fn plugin() -> impl Plugin {
@@ -37,10 +42,24 @@ impl Plugin for TrackingShootPlugin {
             )
             .add_systems(
                 Update,
-                (movement, respawn_on_events, update_pop_particles).run_if(task_playing(INFO.id)),
+                movement
+                    .before(GameplaySet::Hitscan)
+                    .run_if(task_playing(INFO.id)),
             )
-            .add_systems(OnEnter(AppState::Results), cleanup)
-            .add_systems(OnEnter(AppState::Menu), cleanup);
+            .add_systems(
+                Update,
+                respawn_on_events
+                    .in_set(GameplaySet::Scoring)
+                    .run_if(task_playing(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Results),
+                cleanup.run_if(task_selected(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Menu),
+                cleanup.run_if(task_selected(INFO.id)),
+            );
     }
 }
 
@@ -72,7 +91,7 @@ fn random_position_away_from(rng: &mut TrackingShootRng, avoid: Vec3) -> Vec3 {
 
 fn spawn_target(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     rng: &mut TrackingShootRng,
     position: Vec3,
@@ -80,7 +99,14 @@ fn spawn_target(
     let direction = rng.next_direction() * SPEED;
     let change_in = rng.gen_range(MIN_CHANGE, MAX_CHANGE);
 
-    let entity = spawn_sphere(commands, meshes, material, position, RADIUS, Some(LIFETIME));
+    let entity = spawn_sphere(
+        commands,
+        target_meshes,
+        material,
+        position,
+        RADIUS,
+        Some(LIFETIME),
+    );
     commands.entity(entity).insert((
         TrackingShootEntity,
         TrackingShootTarget,
@@ -93,88 +119,40 @@ fn spawn_target(
     ));
 }
 
-fn spawn_backboard_wall(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let backboard_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(0xD6, 0xD9, 0xDE),
-        perceptual_roughness: 0.92,
-        metallic: 0.01,
-        reflectance: 0.2,
-        ..default()
-    });
-
-    let shadow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(0x0a, 0x0c, 0x0f, 0x99),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 1.0,
-        metallic: 0.0,
-        ..default()
-    });
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH, WALL_HEIGHT, WALL_DEPTH))),
-        MeshMaterial3d(backboard_mat),
-        Transform::from_xyz(0.0, WALL_HEIGHT * 0.5, WALL_Z),
-        TrackingShootEntity,
-    ));
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH + 0.4, 0.002, 0.4))),
-        MeshMaterial3d(shadow_mat),
-        Transform::from_xyz(0.0, 0.0018, WALL_Z),
-        TrackingShootEntity,
-    ));
-}
-
-fn spawn_pop_particles(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    material: &TargetMaterial,
-    pos: Vec3,
-    rng: &mut TrackingShootRng,
-) {
-    let particle_mesh = meshes.add(Sphere::new(0.03));
-    for _ in 0..6 {
-        let vx = rng.gen_range(-1.8, 1.8);
-        let vy = rng.gen_range(-1.0, 2.0);
-        let vz = rng.gen_range(0.2, 1.8);
-
-        commands.spawn((
-            Mesh3d(particle_mesh.clone()),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
-            TrackingShootPopParticle {
-                velocity: Vec3::new(vx, vy, vz),
-                timer: Timer::from_seconds(0.14, TimerMode::Once),
-            },
-            TrackingShootEntity,
-        ));
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    backboard: Res<BackboardAssets>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<TrackingShootRng>,
     mut look: ResMut<PlayerLook>,
     mut cameras: Query<&mut Transform, With<PlayerCamera>>,
+    existing: Query<Entity, With<TrackingShootEntity>>,
 ) {
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
     *look = PlayerLook::default();
     if let Ok(mut cam_t) = cameras.single_mut() {
         cam_t.translation = Vec3::new(0.0, 1.7, 0.0);
         cam_t.rotation = Quat::IDENTITY;
     }
 
-    spawn_backboard_wall(&mut commands, &mut meshes, &mut materials);
+    let (wall, shadow) = spawn_backboard_wall(
+        &mut commands,
+        &backboard,
+        WALL_WIDTH,
+        WALL_HEIGHT,
+        WALL_DEPTH,
+        WALL_Z,
+    );
+    commands.entity(wall).insert(TrackingShootEntity);
+    commands.entity(shadow).insert(TrackingShootEntity);
 
     let position = random_position(&mut rng);
-    spawn_target(&mut commands, &mut meshes, &material, &mut rng, position);
+    spawn_target(&mut commands, &target_meshes, &material, &mut rng, position);
 }
 
 fn movement(
@@ -225,54 +203,49 @@ fn movement(
 
 fn respawn_on_events(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<TrackingShootRng>,
     mut hits: MessageReader<TargetHit>,
     mut expired: MessageReader<TargetExpired>,
     targets: Query<(Entity, &Transform), With<TrackingShootTarget>>,
 ) {
-    let mut handled: Vec<Entity> = Vec::new();
+    let mut handled: Option<Entity> = None;
 
     for hit in hits.read() {
-        if let Some((entity, transform)) = targets.iter().find(|(entity, _)| *entity == hit.entity) {
+        if let Ok((entity, transform)) = targets.get(hit.entity) {
             let hit_pos = transform.translation;
-            spawn_pop_particles(&mut commands, &mut meshes, &material, hit_pos, &mut rng);
+            let velocities = std::array::from_fn::<_, 6, _>(|_| {
+                Vec3::new(
+                    rng.gen_range(-1.8, 1.8),
+                    rng.gen_range(-1.0, 2.0),
+                    rng.gen_range(0.2, 1.8),
+                )
+            });
+            spawn_pop_burst(
+                &mut commands,
+                &target_meshes,
+                &material.0,
+                hit_pos,
+                0.03,
+                0.14,
+                velocities,
+            );
             let position = random_position_away_from(&mut rng, hit_pos);
             commands.entity(entity).despawn();
-            spawn_target(&mut commands, &mut meshes, &material, &mut rng, position);
-            handled.push(entity);
+            spawn_target(&mut commands, &target_meshes, &material, &mut rng, position);
+            handled = Some(entity);
         }
     }
 
     for event in expired.read() {
-        if handled.contains(&event.entity) {
+        if handled == Some(event.entity) {
             continue;
         }
-        if let Some((entity, transform)) = targets.iter().find(|(entity, _)| *entity == event.entity)
-        {
+        if let Ok((entity, transform)) = targets.get(event.entity) {
             let position = random_position_away_from(&mut rng, transform.translation);
             commands.entity(entity).despawn();
-            spawn_target(&mut commands, &mut meshes, &material, &mut rng, position);
-            handled.push(entity);
-        }
-    }
-}
-
-fn update_pop_particles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut particles: Query<(Entity, &mut Transform, &mut TrackingShootPopParticle)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut transform, mut particle) in &mut particles {
-        particle.timer.tick(time.delta());
-        if particle.timer.is_finished() {
-            commands.entity(entity).despawn();
-        } else {
-            transform.translation += particle.velocity * dt;
-            let frac = 1.0 - particle.timer.fraction();
-            transform.scale = Vec3::splat(frac);
+            spawn_target(&mut commands, &target_meshes, &material, &mut rng, position);
         }
     }
 }

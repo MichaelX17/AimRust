@@ -1,11 +1,9 @@
-use bevy_egui::egui::{self, Color32, Pos2, Sense, Stroke, Vec2};
+use bevy_egui::egui::{self, Pos2, Sense, Stroke, Vec2};
 
 use super::chart;
 use super::components::{self, CardIcon};
 use super::stats::DashStats;
-use crate::core::ui::widgets;
-
-const LINE_WHITE: Color32 = Color32::from_rgb(236, 244, 252);
+use crate::core::ui::{theme, widgets};
 
 pub fn render_accuracy_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
     widgets::fixed_card(ui, size, |ui| {
@@ -32,7 +30,7 @@ pub fn render_accuracy_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
         components::card_header(
             ui,
             CardIcon::Target,
-            widgets::ACCENT_CYAN,
+            widgets::accent_cyan(),
             "Accuracy % Trend",
             Some("Last 7 days"),
             |ui| components::kpi(ui, &format!("{overall:.1}%"), delta),
@@ -44,11 +42,11 @@ pub fn render_accuracy_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
         let painter = ui.painter_at(rect);
         let plot = chart::plot_rect(rect, 40.0);
 
-        let x_labels: Vec<String> = stats.days.iter().map(|d| d.label.clone()).collect();
-        let y_labels = chart::y_scale(100.0, 5, |v| format!("{}%", v.round() as i64));
-        chart::grid(&painter, plot, &y_labels, &x_labels, true);
+        const Y_LABELS: [&str; 5] = ["100%", "75%", "50%", "25%", "0%"];
+        let x_labels: Vec<&str> = stats.days.iter().map(|d| d.label.as_str()).collect();
+        chart::grid(&painter, plot, &Y_LABELS, &x_labels, true);
 
-        let cols = (stats.days.len() - 1).max(1) as f32;
+        let cols = stats.days.len().saturating_sub(1).max(1) as f32;
         let pts: Vec<Pos2> = known
             .iter()
             .map(|(i, a)| {
@@ -59,18 +57,19 @@ pub fn render_accuracy_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
             })
             .collect();
         if pts.len() >= 2 {
-            let curve: Vec<Pos2> = chart::smooth(&pts, 8)
-                .into_iter()
-                .map(|p| Pos2::new(p.x, p.y.clamp(plot.top(), plot.bottom())))
-                .collect();
+            let mut curve = chart::smooth(&pts, 5);
+            for p in &mut curve {
+                p.y = p.y.clamp(plot.top(), plot.bottom());
+            }
+            let accent = widgets::accent_cyan();
             chart::area_fill(
                 &painter,
                 &curve,
                 plot.bottom(),
-                Color32::from_rgba_unmultiplied(56, 188, 248, 42),
-                Color32::from_rgba_unmultiplied(56, 188, 248, 0),
+                theme::with_alpha(accent, if theme::palette().dark_mode { 48 } else { 42 }),
+                theme::with_alpha(accent, 0),
             );
-            chart::glow_line(&painter, &curve, LINE_WHITE, 2.0);
+            chart::glow_line(&painter, curve, theme::chart_line(), 2.0);
         }
 
         let hovered_idx = response.hover_pos().and_then(|m| {
@@ -88,8 +87,12 @@ pub fn render_accuracy_card(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
         for (k, p) in pts.iter().enumerate() {
             let active = hovered_idx == Some(k) || (hovered_idx.is_none() && k + 1 == pts.len());
             let r = if active { 4.5 } else { 3.0 };
-            painter.circle_filled(*p, r, if active { Color32::WHITE } else { widgets::ACCENT_CYAN });
-            painter.circle_stroke(*p, r, Stroke::new(1.5, widgets::ACCENT_CYAN));
+            painter.circle_filled(
+                *p,
+                r,
+                if active { theme::chart_line() } else { widgets::accent_cyan() },
+            );
+            painter.circle_stroke(*p, r, Stroke::new(1.5, widgets::accent_cyan()));
         }
 
         if let Some(idx) = hovered_idx {

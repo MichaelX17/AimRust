@@ -5,10 +5,39 @@ use egui::{Color32, Pos2, Stroke};
 
 use crate::core::ads::AdsState;
 
+/// Precomputed `(cos, sin)` unit directions for the 16-segment top scope arc (`-125°..=-55°`).
+const ARC_DIRS: [(f32, f32); 17] = [
+    (-0.573_576_45, -0.819_152_06),
+    (-0.509_415_3, -0.860_520_8),
+    (-0.442_288_7, -0.896_872_76),
+    (-0.372_580_92, -0.927_999_73),
+    (-0.300_705_8, -0.953_716_93),
+    (-0.227_076_28, -0.973_877),
+    (-0.152_123_38, -0.988_361_54),
+    (-0.076_282_36, -0.997_086_2),
+    (0.0, -1.0),
+    (0.076_282_36, -0.997_086_2),
+    (0.152_123_38, -0.988_361_54),
+    (0.227_076_28, -0.973_877),
+    (0.300_705_8, -0.953_716_93),
+    (0.372_580_92, -0.927_999_73),
+    (0.442_288_7, -0.896_872_76),
+    (0.509_415_3, -0.860_520_8),
+    (0.573_576_45, -0.819_152_06),
+];
+
+#[derive(Default)]
+pub struct ScopeGeomCache {
+    key: (u32, u32, u32),
+    frame_pts: Vec<Pos2>,
+    arc_pts: Vec<Pos2>,
+}
+
 /// System to render Chamber's HeadHunter holographic optic overlay when ADS is active.
 pub fn scope_ui(
     ads: Res<AdsState>,
     mut contexts: EguiContexts,
+    mut cache: Local<ScopeGeomCache>,
 ) {
     if ads.progress <= 0.001 {
         return;
@@ -25,45 +54,64 @@ pub fn scope_ui(
         egui::Id::new("chamber_scope_overlay"),
     ));
 
-    draw_chamber_headhunter_scope(&painter, center, ads.progress);
+    draw_chamber_headhunter_scope(&painter, center, ads.progress, &mut cache);
 }
 
-fn draw_chamber_headhunter_scope(painter: &egui::Painter, center: Pos2, progress: f32) {
+fn draw_chamber_headhunter_scope(
+    painter: &egui::Painter,
+    center: Pos2,
+    progress: f32,
+    cache: &mut ScopeGeomCache,
+) {
     let alpha = progress.clamp(0.0, 1.0);
     let scale = 0.94 + 0.06 * progress;
 
     let cx = center.x;
     let cy = center.y;
 
-    // --- Frame geometry ---
     let hw = 175.0 * scale;
     let hh = 105.0 * scale;
     let chamfer = 28.0 * scale;
     let notch_h = 16.0 * scale;
     let notch_d = 8.0 * scale;
 
-    let vertices = vec![
-        Pos2::new(cx - hw + chamfer, cy - hh),
-        Pos2::new(cx + hw - chamfer, cy - hh),
-        Pos2::new(cx + hw, cy - hh + chamfer),
-        Pos2::new(cx + hw, cy - notch_h),
-        Pos2::new(cx + hw - notch_d, cy - notch_h + 4.0 * scale),
-        Pos2::new(cx + hw - notch_d, cy + notch_h - 4.0 * scale),
-        Pos2::new(cx + hw, cy + notch_h),
-        Pos2::new(cx + hw, cy + hh - chamfer),
-        Pos2::new(cx + hw - chamfer, cy + hh),
-        Pos2::new(cx - hw + chamfer, cy + hh),
-        Pos2::new(cx - hw, cy + hh - chamfer),
-        Pos2::new(cx - hw, cy + notch_h),
-        Pos2::new(cx - hw + notch_d, cy + notch_h - 4.0 * scale),
-        Pos2::new(cx - hw + notch_d, cy - notch_h + 4.0 * scale),
-        Pos2::new(cx - hw, cy - notch_h),
-        Pos2::new(cx - hw, cy - hh + chamfer),
-    ];
+    let key = (cx.to_bits(), cy.to_bits(), progress.to_bits());
+    if cache.key != key || cache.frame_pts.is_empty() {
+        cache.key = key;
+        cache.frame_pts.clear();
+        cache.frame_pts.extend_from_slice(&[
+            Pos2::new(cx - hw + chamfer, cy - hh),
+            Pos2::new(cx + hw - chamfer, cy - hh),
+            Pos2::new(cx + hw, cy - hh + chamfer),
+            Pos2::new(cx + hw, cy - notch_h),
+            Pos2::new(cx + hw - notch_d, cy - notch_h + 4.0 * scale),
+            Pos2::new(cx + hw - notch_d, cy + notch_h - 4.0 * scale),
+            Pos2::new(cx + hw, cy + notch_h),
+            Pos2::new(cx + hw, cy + hh - chamfer),
+            Pos2::new(cx + hw - chamfer, cy + hh),
+            Pos2::new(cx - hw + chamfer, cy + hh),
+            Pos2::new(cx - hw, cy + hh - chamfer),
+            Pos2::new(cx - hw, cy + notch_h),
+            Pos2::new(cx - hw + notch_d, cy + notch_h - 4.0 * scale),
+            Pos2::new(cx - hw + notch_d, cy - notch_h + 4.0 * scale),
+            Pos2::new(cx - hw, cy - notch_h),
+            Pos2::new(cx - hw, cy - hh + chamfer),
+        ]);
+
+        let arc_radius = 92.0 * scale;
+        let arc_center = Pos2::new(cx, cy - 20.0 * scale);
+        cache.arc_pts.clear();
+        for &(cos_a, sin_a) in &ARC_DIRS {
+            cache.arc_pts.push(Pos2::new(
+                arc_center.x + arc_radius * cos_a,
+                arc_center.y + arc_radius * sin_a,
+            ));
+        }
+    }
 
     // Frame outer glow
     painter.add(Shape::closed_line(
-        vertices.clone(),
+        cache.frame_pts.clone(),
         Stroke::new(
             4.5,
             Color32::from_rgba_unmultiplied(255, 160, 20, (55.0 * alpha) as u8),
@@ -72,33 +120,16 @@ fn draw_chamber_headhunter_scope(painter: &egui::Painter, center: Pos2, progress
 
     // Frame sharp line (golden amber)
     painter.add(Shape::closed_line(
-        vertices,
+        cache.frame_pts.clone(),
         Stroke::new(
             2.2,
             Color32::from_rgba_unmultiplied(255, 185, 30, (230.0 * alpha) as u8),
         ),
     ));
 
-    // --- Top red-orange indicator arc ---
-    let arc_radius = 92.0 * scale;
-    let arc_center = Pos2::new(cx, cy - 20.0 * scale);
-    let arc_start_deg = -125.0f32;
-    let arc_end_deg = -55.0f32;
-    let segments = 16;
-    let mut arc_pts = Vec::with_capacity(segments + 1);
-    for i in 0..=segments {
-        let t = i as f32 / segments as f32;
-        let deg = arc_start_deg + (arc_end_deg - arc_start_deg) * t;
-        let rad = deg.to_radians();
-        arc_pts.push(Pos2::new(
-            arc_center.x + arc_radius * rad.cos(),
-            arc_center.y + arc_radius * rad.sin(),
-        ));
-    }
-
     // Arc glow
     painter.add(Shape::line(
-        arc_pts.clone(),
+        cache.arc_pts.clone(),
         Stroke::new(
             5.0,
             Color32::from_rgba_unmultiplied(255, 55, 40, (70.0 * alpha) as u8),
@@ -107,7 +138,7 @@ fn draw_chamber_headhunter_scope(painter: &egui::Painter, center: Pos2, progress
 
     // Arc sharp line
     painter.add(Shape::line(
-        arc_pts,
+        cache.arc_pts.clone(),
         Stroke::new(
             2.4,
             Color32::from_rgba_unmultiplied(255, 75, 45, (230.0 * alpha) as u8),

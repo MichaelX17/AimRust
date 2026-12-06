@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::core::hit::{AimingAt, Miss, TargetExpired, TargetHit};
+use crate::core::hit::{AimingAt, GameplaySet, Miss, TargetExpired, TargetHit};
 use crate::core::state::AppState;
 use crate::core::task_api::{ScoringMode, SelectedTask, TaskRegistry};
 
@@ -41,7 +41,9 @@ impl Plugin for ScorePlugin {
             .add_systems(OnEnter(AppState::Countdown), reset_score)
             .add_systems(
                 Update,
-                (click_scoring, tracking_scoring).run_if(in_state(AppState::Playing)),
+                (click_scoring, tracking_scoring)
+                    .in_set(GameplaySet::Scoring)
+                    .run_if(in_state(AppState::Playing)),
             );
     }
 }
@@ -58,12 +60,9 @@ fn click_scoring(
     selected: Res<SelectedTask>,
     mut score: ResMut<RoundScore>,
 ) {
-    if scoring_mode(&registry, &selected) != ScoringMode::Click
-        || selected.0 == "peek_exercise"
-        || selected.0 == "cylinder_micro"
-        || selected.0 == "multishot_ultimate"
-        || selected.0 == "micro_adjust"
-    {
+    let custom = crate::core::task_api::current_task_info(&registry, &selected)
+        .is_some_and(|info| info.custom_scoring);
+    if scoring_mode(&registry, &selected) != ScoringMode::Click || custom {
         return;
     }
 

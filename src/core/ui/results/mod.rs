@@ -11,9 +11,9 @@ use bevy::window::{PrimaryWindow, Window};
 use bevy_egui::EguiContexts;
 use bevy_egui::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
+use crate::core::config::Settings;
 use crate::core::round::RoundTimer;
 use crate::core::score::{RoundScore, scoring_mode};
-use crate::core::settings::UserSettings;
 use crate::core::state::AppState;
 use crate::core::storage::{LastOutcome, Scores};
 use crate::core::task_api::{SelectedTask, TaskRegistry};
@@ -25,6 +25,30 @@ use score_chart_card::render_score_chart_card;
 use session_card::{SessionCardParams, render_session_card};
 use stats_card::render_stats_card;
 
+const FADE_DURATION: f32 = 1.5;
+const INPUT_LOCKOUT: f32 = 1.5;
+
+/// Drives the smooth fade-out into the Results screen and brief input lockout
+/// so click/key inertia from the finished round never accidentally restarts.
+#[derive(Resource, Default)]
+pub struct ResultsTransition {
+    pub elapsed: f32,
+}
+
+impl ResultsTransition {
+    pub fn is_fading(&self) -> bool {
+        self.elapsed < FADE_DURATION
+    }
+}
+
+pub fn reset_results_transition(mut transition: ResMut<ResultsTransition>) {
+    transition.elapsed = 0.0;
+}
+
+pub fn tick_results_transition(time: Res<Time>, mut transition: ResMut<ResultsTransition>) {
+    transition.elapsed = (transition.elapsed + time.delta_secs()).min(5.0);
+}
+
 #[derive(SystemParam)]
 pub struct ResultsData<'w> {
     score: Res<'w, RoundScore>,
@@ -33,7 +57,8 @@ pub struct ResultsData<'w> {
     selected: Res<'w, SelectedTask>,
     scores: Res<'w, Scores>,
     last: Res<'w, LastOutcome>,
-    settings: Res<'w, UserSettings>,
+    settings: Res<'w, Settings>,
+    transition: Res<'w, ResultsTransition>,
 }
 
 pub fn results_ui(
@@ -49,14 +74,19 @@ pub fn results_ui(
         return;
     };
 
-    // Keyboard shortcuts: Space/Enter -> Play Again, Esc -> Go Menu
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        next_state.set(AppState::Menu);
-        return;
-    }
-    if ctx.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Enter)) {
-        next_state.set(AppState::Countdown);
-        return;
+    let elapsed = data.transition.elapsed;
+    let interactive = elapsed >= INPUT_LOCKOUT;
+
+    // Keyboard shortcuts: Space/Enter -> Play Again, Esc -> Go Menu (after lockout)
+    if interactive {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            next_state.set(AppState::Menu);
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Enter)) {
+            next_state.set(AppState::Countdown);
+            return;
+        }
     }
 
     let size = crate::core::ui::page_size(ctx, window);
@@ -68,6 +98,7 @@ pub fn results_ui(
         scores,
         last,
         settings,
+        ..
     } = data;
 
     let mode = scoring_mode(&registry, &selected);
@@ -171,8 +202,27 @@ pub fn results_ui(
                 ui.add_space(SECTION_GAP + 6.0);
 
                 // 4. Stylized Go Menu & Play Again Action Bar
-                render_actions(ui, content_width, &mut next_state);
+                render_actions(ui, content_width, interactive, &mut next_state);
                 ui.add_space(16.0);
             });
     });
+
+    // Smooth fade-out scrim from the finished round into the Results screen
+    if elapsed < FADE_DURATION {
+        let progress = (elapsed / FADE_DURATION).clamp(0.0, 1.0);
+        let alpha = ((1.0 - progress).powi(2) * 255.0).round() as u8;
+        let [r, g, b, _] = widgets::bg().to_array();
+        egui::Area::new(egui::Id::new("results_fade_overlay"))
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .fixed_pos(Pos2::ZERO)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, alpha),
+                );
+            });
+    }
 }

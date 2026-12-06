@@ -1,28 +1,40 @@
 pub mod aim;
 pub mod audio;
+pub mod chrome;
 pub mod colors;
 pub mod components;
 pub mod crosshair;
-pub mod icons;
+pub mod gun;
+pub mod panorama;
+pub mod sections;
+pub mod sliders;
+pub mod state;
+pub mod target_preview;
+pub mod targets;
 pub mod video_gameplay;
 
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, Window};
 use bevy_egui::EguiContexts;
-use bevy_egui::egui::{self, Align, Layout, Pos2, Rect, Vec2};
+use bevy_egui::egui::{
+    self, Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
+};
 
 use crate::core::config::Settings;
 use crate::core::state::AppState;
-use crate::core::ui::UiAccent;
 use crate::core::ui::menu::sidebar;
-use crate::core::ui::widgets;
+use crate::core::ui::{theme, widgets};
 
-const SIDEBAR_WIDTH: f32 = 200.0;
-const SIDEBAR_NARROW: f32 = 168.0;
-const SIDEBAR_GAP: f32 = 16.0;
-const CARD_GAP: f32 = 14.0;
-/// Ergonomic max width for the Settings grid so cards never stretch excessively on ultrawide monitors.
-const MAX_SETTINGS_WIDTH: f32 = 1080.0;
+use state::SettingsUiState;
+
+/// Responsive size caps for the frosted Panorama card so every tab fits without scrolling
+/// on desktop displays while remaining bounded on large/ultrawide monitors.
+const MAX_STAGE_WIDTH: f32 = 940.0;
+const MAX_STAGE_HEIGHT: f32 = 760.0;
+/// Inner settings column width inside the scrollable viewport.
+const MAX_COLUMN_WIDTH: f32 = 820.0;
+const HEADER_H: f32 = 54.0;
+const FOOTER_H: f32 = 54.0;
 
 pub fn settings_screen(
     mut contexts: EguiContexts,
@@ -30,7 +42,7 @@ pub fn settings_screen(
     mut settings: ResMut<Settings>,
     mut next_state: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
-    accent: Res<UiAccent>,
+    mut ui_state: Local<SettingsUiState>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -40,200 +52,145 @@ pub fn settings_screen(
     };
     let size = crate::core::ui::page_size(ctx, window);
 
-    // Edit a draft so mere UI rendering does not mark `Settings` as changed
-    // (which would reset the autosave debounce every frame).
-    let mut draft = settings.clone();
+    ui_state.sync_external(&settings);
+    ui_state.dropdown_opened_this_frame = false;
 
-    widgets::page(ctx, "settings_screen", size, |ui| {
-        let inner = widgets::page_inner(size);
-        let sidebar_width = if inner.x < 1050.0 {
-            SIDEBAR_NARROW
-        } else {
-            SIDEBAR_WIDTH
-        };
+    theme::launcher_shell(
+        ctx,
+        "settings_screen",
+        size,
+        sidebar::NavTab::Settings,
+        &mut next_state,
+        &mut exit,
+        |content_ui, content_width, _next_state| {
+            let avail_h = content_ui.available_height().max(320.0);
+            let stage_w = content_width.min(MAX_STAGE_WIDTH).floor().max(280.0);
+            let stage_h = avail_h.min(MAX_STAGE_HEIGHT).floor().max(320.0);
+            let side_pad = ((content_width - stage_w) * 0.5).max(0.0);
+            let top_pad = ((avail_h - stage_h) * 0.22).clamp(0.0, 56.0).floor();
 
-        let (page_rect, _) = ui.allocate_exact_size(inner, egui::Sense::hover());
-        let sidebar_rect =
-            Rect::from_min_size(page_rect.min, Vec2::new(sidebar_width, page_rect.height()));
-        let content_width = (page_rect.width() - sidebar_width - SIDEBAR_GAP).max(0.0);
-        let content_rect = Rect::from_min_size(
-            Pos2::new(sidebar_rect.right() + SIDEBAR_GAP, page_rect.top()),
-            Vec2::new(content_width, page_rect.height()),
-        );
+            let stage_origin = pos2(
+                content_ui.min_rect().left() + side_pad,
+                content_ui.min_rect().top() + top_pad,
+            );
+            let stage_rect = Rect::from_min_size(stage_origin, vec2(stage_w, stage_h));
+            let _ = content_ui.allocate_exact_size(vec2(content_width, avail_h), Sense::hover());
 
-        // 1. Left Navigation Sidebar
-        let mut sidebar_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(sidebar_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        sidebar_ui.set_clip_rect(page_rect);
-        sidebar::render_sidebar(
-            &mut sidebar_ui,
-            sidebar::NavTab::Settings,
-            accent.0,
-            page_rect.height(),
-            sidebar_width,
-            &mut next_state,
-            &mut exit,
-        );
+            paint_panorama_stage(content_ui.painter(), stage_rect);
 
-        // 2. Main Settings Area
-        let mut content_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(content_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        content_ui.set_clip_rect(page_rect);
+            let mut stage_ui = content_ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(stage_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            stage_ui.set_clip_rect(stage_rect);
+            stage_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
-        egui::ScrollArea::vertical()
-            .max_width(content_width)
-            .max_height(page_rect.height())
-            .auto_shrink([false, false])
-            .show(&mut content_ui, |ui| {
-                // Constrain content to MAX_SETTINGS_WIDTH and center horizontally on ultrawide displays
-                let avail_w = ui.available_width();
-                let container_w = avail_w.min(MAX_SETTINGS_WIDTH).floor().max(240.0);
-                let side_pad = ((avail_w - container_w) * 0.5).max(0.0);
+            // 1. Header (`GAME SETTINGS` + sync badge)
+            chrome::render_header_bar(&mut stage_ui, &ui_state, &settings);
 
-                ui.horizontal(|ui| {
-                    if side_pad > 0.0 {
-                        ui.add_space(side_pad);
-                    }
-                    ui.vertical(|ui| {
-                        ui.set_width(container_w);
+            // 2. Primary category tabs + inline Search
+            let nav_h = if stage_w < 780.0 { 82.0 } else { 48.0 };
+            chrome::render_primary_nav(&mut stage_ui, &mut ui_state);
 
-                        render_settings_header(ui);
-                        ui.add_space(14.0);
+            // 3. Centered scrollable settings column (smooth fade + horizontal glide on tab switch)
+            let scroll_h = (stage_h - HEADER_H - nav_h - FOOTER_H).max(120.0);
+            let (scroll_rect, _) =
+                stage_ui.allocate_exact_size(vec2(stage_w, scroll_h), Sense::hover());
+            let searching = !ui_state.search_query.trim().is_empty();
+            let tab_order = if searching { 7 } else { ui_state.active_tab.order() };
+            let tab_entrance = theme::content_entrance(
+                ctx,
+                "aimrust_settings_tab_entrance",
+                egui::Id::new((ui_state.active_tab, searching)),
+                tab_order,
+                false,
+            );
+            let mut scroll_ui = stage_ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(scroll_rect.translate(vec2(tab_entrance.slide_x, 0.0)))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            scroll_ui.set_clip_rect(scroll_rect);
+            if tab_entrance.opacity < 0.999 {
+                scroll_ui.multiply_opacity(tab_entrance.opacity);
+            }
 
-                        render_settings_grid(ui, container_w, &mut draft);
-                        ui.add_space(16.0);
+            egui::ScrollArea::vertical()
+                .id_salt("panorama_settings_scroll")
+                .max_width(stage_w)
+                .max_height(scroll_h)
+                .auto_shrink([false, false])
+                .show(&mut scroll_ui, |ui| {
+                    let inner_w = ui.available_width();
+                    let min_margin = if inner_w < 640.0 { 16.0 } else { 28.0 };
+                    let col_w = (inner_w - min_margin * 2.0)
+                        .min(MAX_COLUMN_WIDTH)
+                        .floor()
+                        .max(240.0);
+                    let col_pad = ((inner_w - col_w) * 0.5).max(0.0);
 
-                        ui.vertical_centered(|ui| {
-                            if components::reset_defaults_button(ui).clicked() {
-                                draft = Settings::default();
-                            }
+                    ui.horizontal(|ui| {
+                        if col_pad > 0.0 {
+                            ui.add_space(col_pad);
+                        }
+                        ui.vertical(|ui| {
+                            ui.set_width(col_w);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.add_space(12.0);
+                            sections::render_settings_body(ui, &mut ui_state, &settings);
+                            ui.add_space(24.0);
                         });
-                        ui.add_space(14.0);
                     });
                 });
-            });
-    });
 
-    if draft != *settings {
-        *settings = draft;
-    }
+            // 4. Sticky bottom action bar (`RESET DEFAULTS`, `DISCARD CHANGES`, `APPLY CHANGES`)
+            chrome::render_footer_bar(&mut stage_ui, &mut ui_state, &mut settings);
+        },
+    );
 }
 
-fn render_settings_header(ui: &mut egui::Ui) {
-    if ui.available_width() < 420.0 {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Settings")
-                    .size(22.0)
-                    .strong()
-                    .color(widgets::TEXT),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                components::render_autosave_pill(ui);
-            });
-        });
-        ui.label(
-            egui::RichText::new("Customize AimRust to fit your playstyle")
-                .size(12.0)
-                .color(widgets::TEXT_SUBTLE),
+/// Paints the frosted Panorama glass panel with a subtle atmospheric header wash,
+/// crisp 1px top specular highlight, and hairline border.
+fn paint_panorama_stage(painter: &egui::Painter, rect: Rect) {
+    let pal = theme::palette();
+    let cr = CornerRadius::same(pal.radius_panel);
+    painter.rect_filled(rect, cr, pal.surface);
+
+    // Subtle atmospheric top gradient mist (evokes Panorama translucent header glow)
+    if pal.ambient_glow > 0.01 {
+        let wash_h = 190.0_f32.min(rect.height());
+        let wash_rect = Rect::from_min_size(rect.min, vec2(rect.width(), wash_h));
+        let left_a = ((if pal.dark_mode { 24.0 } else { 20.0 }) * pal.ambient_glow).round() as u8;
+        let right_a = (10.0 * pal.ambient_glow).round() as u8;
+        theme::paint_rounded_gradient(
+            painter,
+            wash_rect,
+            pal.radius_panel as f32,
+            theme::with_alpha(pal.accent, left_a),
+            theme::with_alpha(pal.highlight, right_a),
+            Color32::TRANSPARENT,
+            Color32::TRANSPARENT,
         );
-    } else {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("Settings")
-                        .size(24.0)
-                        .strong()
-                        .color(widgets::TEXT),
-                );
-                ui.label(
-                    egui::RichText::new("Customize AimRust to fit your playstyle")
-                        .size(12.5)
-                        .color(widgets::TEXT_SUBTLE),
-                );
-            });
+    }
 
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                components::render_autosave_pill(ui);
-            });
-        });
+    if pal.specular_rim && rect.width() > 48.0 {
+        let inset = pal.radius_panel as f32;
+        painter.line_segment(
+            [
+                pos2(rect.left() + inset, rect.top() + 0.75),
+                pos2(rect.right() - inset, rect.top() + 0.75),
+            ],
+            Stroke::new(1.0, pal.specular),
+        );
+    }
+
+    if pal.border_enabled {
+        painter.rect_stroke(rect, cr, Stroke::new(1.0, pal.border), StrokeKind::Inside);
     }
 }
 
-/// Asymmetric Bento layout modeled after 01-MAIN_REFERENCE.jpg:
-/// - Wide (>= 760px):
-///   - Row 0: Crosshair hero card (58%) | Aim + Audio stacked flush (42%)
-///   - Row 1: Gameplay (50%) | Video (50%)
-///   - Row 2: Environment (50%) | Target & UI (50%)
-/// - Narrow (< 760px): clean single-column vertical stack with exact content-fitted heights.
-fn render_settings_grid(ui: &mut egui::Ui, width: f32, draft: &mut Settings) {
-    const PAIR_H: f32 = 138.0; // 2-row cards (Aim, Audio)
-    const HERO_H: f32 = PAIR_H * 2.0 + CARD_GAP; // 290.0 — flush with Aim + gap + Audio
-    const ROW1_H: f32 = 212.0; // 4-row Gameplay + 3-row Video
-    const ROW2_H: f32 = 176.0; // 3-row Environment + 2-row Target & UI
-
-    if width >= 760.0 {
-        let half_w = ((width - CARD_GAP) * 0.5).floor();
-        let half_w_right = (width - CARD_GAP - half_w).floor();
-
-        // Row 0: Crosshair (50%) | Aim + Audio stacked flush (50%) — aligned vertical gutter
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-
-            crosshair::render_crosshair_card(ui, half_w, HERO_H, draft);
-
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = CARD_GAP;
-                aim::render_aim_card(ui, half_w_right, PAIR_H, draft);
-                audio::render_audio_card(ui, half_w_right, PAIR_H, draft);
-            });
-        });
-
-        ui.add_space(CARD_GAP);
-
-        // Row 1: Gameplay (50%) | Video (50%)
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-            video_gameplay::render_gameplay_card(ui, half_w, ROW1_H, draft);
-            video_gameplay::render_video_card(ui, half_w_right, ROW1_H, draft);
-        });
-
-        ui.add_space(CARD_GAP);
-
-        // Row 2: Environment (50%) | Target & UI (50%)
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-            colors::render_environment_card(ui, half_w, ROW2_H, draft);
-            colors::render_target_ui_card(ui, half_w_right, ROW2_H, draft);
-        });
-    } else {
-        // Narrow single-column stack
-        let col_w = width.floor().max(240.0);
-        let crosshair_h = if col_w >= 416.0 { HERO_H } else { 370.0 };
-
-        aim::render_aim_card(ui, col_w, PAIR_H, draft);
-        ui.add_space(CARD_GAP);
-        audio::render_audio_card(ui, col_w, PAIR_H, draft);
-        ui.add_space(CARD_GAP);
-        crosshair::render_crosshair_card(ui, col_w, crosshair_h, draft);
-        ui.add_space(CARD_GAP);
-        video_gameplay::render_gameplay_card(ui, col_w, ROW1_H, draft);
-        ui.add_space(CARD_GAP);
-        video_gameplay::render_video_card(ui, col_w, ROW2_H, draft);
-        ui.add_space(CARD_GAP);
-        colors::render_environment_card(ui, col_w, ROW2_H, draft);
-        ui.add_space(CARD_GAP);
-        colors::render_target_ui_card(ui, col_w, PAIR_H, draft);
-    }
-}
-
-/// Stacked settings panel used by the Sandbox debug window.
+/// Stacked settings panel used by the Pause modal and Sandbox debug window.
 pub fn settings_panel(ui: &mut egui::Ui, settings: &mut Settings) {
     section(ui, "Aim", |ui| aim::aim_controls(ui, settings));
     ui.add_space(12.0);
@@ -241,13 +198,17 @@ pub fn settings_panel(ui: &mut egui::Ui, settings: &mut Settings) {
     ui.add_space(12.0);
     section(ui, "Crosshair", |ui| crosshair::crosshair_controls(ui, settings));
     ui.add_space(12.0);
+    section(ui, "Targets", |ui| targets::target_controls(ui, settings));
+    ui.add_space(12.0);
+    section(ui, "Gun", |ui| gun::gun_controls(ui, settings));
+    ui.add_space(12.0);
     section(ui, "Gameplay", |ui| video_gameplay::gameplay_controls(ui, settings));
     ui.add_space(12.0);
     section(ui, "Video", |ui| video_gameplay::video_controls(ui, settings));
     ui.add_space(12.0);
     section(ui, "Environment", |ui| colors::environment_controls(ui, settings));
     ui.add_space(12.0);
-    section(ui, "Target & UI", |ui| colors::target_ui_controls(ui, settings));
+    section(ui, "Interface", |ui| colors::ui_controls(ui, settings));
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         if components::reset_defaults_button(ui).clicked() {

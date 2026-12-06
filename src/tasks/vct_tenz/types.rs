@@ -30,13 +30,6 @@ pub struct TenZTarget {
     pub speed: f32,
 }
 
-/// Short-lived hit burst particle tinted by `TargetMaterial`.
-#[derive(Component)]
-pub struct TenZPopParticle {
-    pub velocity: Vec3,
-    pub timer: Timer,
-}
-
 /// Live round state for VCT NA - TenZ.
 #[derive(Resource, Default)]
 pub struct TenZState {
@@ -45,6 +38,7 @@ pub struct TenZState {
     pub breaches: usize,
     pub gate_flash_timer: f32,
     pub last_spawn_xy: Option<Vec2>,
+    pub killed_this_frame: Option<Entity>,
 }
 
 /// Deterministic fast xorshift64 RNG for portal spawn coordinates.

@@ -1,16 +1,16 @@
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, Window};
-use bevy_egui::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind, Vec2,
-};
 use bevy_egui::EguiContexts;
+use bevy_egui::egui::{
+    self, Align, Color32, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Vec2,
+};
 
 use crate::core::config::Settings;
-use crate::core::hud::format_time;
 use crate::core::round::RoundTimer;
 use crate::core::state::AppState;
 use crate::core::task_api::{SelectedTask, TaskRegistry};
+use crate::core::ui::hud::format_time;
+use crate::core::ui::pause_widgets::{PauseAction, pause_action_button, render_pause_header};
 use crate::core::ui::settings::settings_panel;
 use crate::core::ui::widgets;
 
@@ -81,8 +81,12 @@ pub fn pause_ui(
     mut pending_restart: ResMut<PendingRestart>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
-    let Ok(ctx) = contexts.ctx_mut() else { return; };
-    let Ok(window) = windows.single() else { return; };
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    let Ok(window) = windows.single() else {
+        return;
+    };
     let size = crate::core::ui::page_size(ctx, window);
 
     let task_name = registry
@@ -93,7 +97,6 @@ pub fn pause_ui(
         .unwrap_or("Training");
     let remaining = format_time(timer.remaining.ceil().max(0.0) as u32);
 
-    // Translucent dark-obsidian scrim over the frozen 3D arena
     egui::Area::new(egui::Id::new("pause_modal_overlay"))
         .fixed_pos(Pos2::ZERO)
         .show(ctx, |ui| {
@@ -196,15 +199,20 @@ fn render_settings_modal(
     );
     modal_ui.set_clip_rect(screen_rect);
 
-    let mut draft = settings.clone();
+    let mut draft = *settings;
 
     widgets::fixed_card(&mut modal_ui, Vec2::new(modal_w, modal_h), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("In-Game Settings").size(18.0).strong().color(widgets::TEXT));
+            ui.label(
+                RichText::new("In-Game Settings")
+                    .size(18.0)
+                    .strong()
+                    .color(widgets::text()),
+            );
             ui.add_space(8.0);
-            widgets::chip(ui, "AUTO-SAVE", widgets::POSITIVE);
+            widgets::chip(ui, "AUTO-SAVE", widgets::positive());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::ghost_button(ui, "Back").clicked() {
                     pause_state.show_settings = false;
@@ -239,141 +247,5 @@ fn render_settings_modal(
 
     if draft != *settings {
         *settings = draft;
-    }
-}
-
-fn render_pause_header(ui: &mut egui::Ui, task_name: &str, remaining: &str) {
-    ui.horizontal(|ui| {
-        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-        let p = ui.painter_at(icon_rect);
-        let c = icon_rect.center();
-        p.circle_filled(c, 17.0, widgets::SURFACE_2);
-        p.circle_stroke(c, 17.0, Stroke::new(1.0, widgets::BORDER));
-        p.rect_filled(Rect::from_center_size(c + Vec2::new(-4.0, 0.0), Vec2::new(3.5, 12.0)), CornerRadius::same(1), widgets::TARGET_YELLOW);
-        p.rect_filled(Rect::from_center_size(c + Vec2::new(4.0, 0.0), Vec2::new(3.5, 12.0)), CornerRadius::same(1), widgets::TARGET_YELLOW);
-
-        ui.add_space(8.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new("PAUSED").size(18.0).strong().color(widgets::TEXT));
-            ui.label(
-                RichText::new(format!("{task_name}  ·  {remaining} left"))
-                    .monospace()
-                    .size(11.5)
-                    .color(widgets::TEXT_SUBTLE),
-            );
-        });
-    });
-}
-
-#[derive(Clone, Copy)]
-enum PauseAction {
-    Resume,
-    Restart,
-    Settings,
-    Quit,
-}
-
-fn pause_action_button(ui: &mut egui::Ui, size: Vec2, action: PauseAction) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hovered = response.hovered();
-    let p = ui.painter_at(rect);
-
-    let is_primary = matches!(action, PauseAction::Resume);
-    let (fill, border, fg) = if is_primary {
-        let bg = if response.is_pointer_button_down_on() {
-            widgets::TARGET_YELLOW_DIM
-        } else if hovered {
-            Color32::from_rgb(255, 226, 70)
-        } else {
-            widgets::TARGET_YELLOW
-        };
-        (bg, Stroke::NONE, widgets::BG)
-    } else if matches!(action, PauseAction::Quit) && hovered {
-        (Color32::from_rgb(48, 26, 32), Stroke::new(1.0, widgets::NEGATIVE.gamma_multiply(0.7)), widgets::TEXT)
-    } else if hovered {
-        (widgets::SURFACE_HOVER, Stroke::new(1.0, Color32::from_rgb(76, 86, 102)), widgets::TEXT)
-    } else {
-        (widgets::SURFACE_2, Stroke::new(1.0, widgets::BORDER), widgets::TEXT)
-    };
-
-    p.rect_filled(rect, CornerRadius::same(10), fill);
-    if border != Stroke::NONE {
-        p.rect_stroke(rect, CornerRadius::same(10), border, StrokeKind::Inside);
-    }
-
-    let (label, keycap, icon_color) = match action {
-        PauseAction::Resume => ("RESUME", Some("ESC"), widgets::BG),
-        PauseAction::Restart => ("RESTART", Some("R"), widgets::ACCENT_CYAN),
-        PauseAction::Settings => ("SETTINGS", None, widgets::TARGET_YELLOW),
-        PauseAction::Quit => ("QUIT TO MENU", None, widgets::NEGATIVE),
-    };
-
-    let ic = Pos2::new(rect.left() + 24.0, rect.center().y);
-    draw_action_icon(&p, ic, action, icon_color);
-
-    p.text(
-        Pos2::new(rect.left() + 44.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(14.0),
-        fg,
-    );
-
-    if let Some(key) = keycap {
-        let key_w = if key.len() > 1 { 34.0 } else { 22.0 };
-        let key_rect = Rect::from_center_size(Pos2::new(rect.right() - 16.0 - key_w * 0.5, rect.center().y), Vec2::new(key_w, 20.0));
-        let key_bg = if is_primary { fg.gamma_multiply(0.14) } else { widgets::SURFACE };
-        p.rect_filled(key_rect, CornerRadius::same(4), key_bg);
-        if !is_primary {
-            p.rect_stroke(key_rect, CornerRadius::same(4), Stroke::new(1.0, widgets::BORDER), StrokeKind::Inside);
-        }
-        p.text(
-            key_rect.center(),
-            Align2::CENTER_CENTER,
-            key,
-            FontId::monospace(10.0),
-            if is_primary { fg } else { widgets::TEXT_WEAK },
-        );
-    }
-
-    response
-}
-
-fn draw_action_icon(p: &egui::Painter, c: Pos2, action: PauseAction, color: Color32) {
-    let s = Stroke::new(1.6, color);
-    let v = |x: f32, y: f32| c + Vec2::new(x, y);
-    match action {
-        PauseAction::Resume => {
-            p.add(egui::Shape::convex_polygon(vec![v(-3.5, -5.5), v(5.5, 0.0), v(-3.5, 5.5)], color, Stroke::NONE));
-        }
-        PauseAction::Restart => {
-            let pts: Vec<Pos2> = (0..=14)
-                .map(|i| {
-                    let a = -0.6 + (i as f32 / 14.0) * 4.8;
-                    c + Vec2::new(a.cos(), a.sin()) * 6.0
-                })
-                .collect();
-            p.add(egui::Shape::line(pts, s));
-            p.line_segment([v(5.0, -3.5), v(5.5, -7.0)], s);
-            p.line_segment([v(5.0, -3.5), v(1.5, -3.5)], s);
-        }
-        PauseAction::Settings => {
-            for offset in [-4.0, 0.0, 4.0] {
-                p.line_segment([v(-5.5, offset), v(5.5, offset)], s);
-            }
-            p.circle_filled(v(-2.0, -4.0), 1.6, color);
-            p.circle_filled(v(2.5, 0.0), 1.6, color);
-            p.circle_filled(v(-1.0, 4.0), 1.6, color);
-        }
-        PauseAction::Quit => {
-            p.line_segment([v(-5.5, -5.5), v(-5.5, 5.5)], s);
-            p.line_segment([v(-5.5, -5.5), v(1.5, -5.5)], s);
-            p.line_segment([v(-5.5, 5.5), v(1.5, 5.5)], s);
-            p.line_segment([v(-1.0, 0.0), v(5.5, 0.0)], s);
-            p.line_segment([v(2.5, -3.0), v(5.5, 0.0)], s);
-            p.line_segment([v(2.5, 3.0), v(5.5, 0.0)], s);
-        }
     }
 }

@@ -23,20 +23,6 @@ pub struct MultishotTarget {
     pub current_radius: f32,
 }
 
-#[derive(Component)]
-pub struct HitParticle {
-    pub velocity: Vec3,
-    pub timer: Timer,
-}
-
-#[derive(Resource)]
-pub struct MultishotAssets {
-    pub sphere_mesh: Handle<Mesh>,
-    pub particle_mesh: Handle<Mesh>,
-    pub target_material: Handle<StandardMaterial>,
-    pub particle_material: Handle<StandardMaterial>,
-}
-
 #[derive(Resource)]
 pub struct MultishotUltimateStats {
     pub targets_destroyed: u32,

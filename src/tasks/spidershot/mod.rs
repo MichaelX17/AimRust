@@ -6,19 +6,24 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 
 use crate::core::camera::PlayerCamera;
-use crate::core::hit::TargetHit;
+use crate::core::hit::{GameplaySet, TargetHit};
 use crate::core::hit_zone::ReactionTimer;
 use crate::core::input::PlayerLook;
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, TaskInfo, task_playing, task_selected};
-use crate::props::targets::{TargetMaterial, spawn_sphere};
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo, task_playing, task_selected};
+use crate::props::environment::{BackboardAssets, spawn_backboard_wall};
+use crate::props::particles::spawn_pop_burst;
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 
 pub const INFO: TaskInfo = TaskInfo {
     id: "spidershot",
     name: "Spidershot",
     description: "One target, alternating near and far",
     scoring: ScoringMode::Click,
+    arena: ArenaKind::Default,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 const RADIUS: f32 = 0.25;
@@ -31,7 +36,6 @@ const X_LIMIT: f32 = 6.0;
 const Y_MIN: f32 = 0.5;
 const Y_MAX: f32 = 4.5;
 
-// Backboard wall geometry on the Default arena
 const WALL_WIDTH: f32 = 18.0;
 const WALL_HEIGHT: f32 = 7.5;
 const WALL_DEPTH: f32 = 0.3;
@@ -42,12 +46,6 @@ struct SpidershotEntity;
 
 #[derive(Component)]
 struct SpidershotTarget;
-
-#[derive(Component)]
-struct SpidershotPopParticle {
-    velocity: Vec3,
-    timer: Timer,
-}
 
 #[derive(Resource, Default)]
 struct SpidershotState {
@@ -98,10 +96,18 @@ impl Plugin for SpidershotPlugin {
             )
             .add_systems(
                 Update,
-                (respawn_on_hit, update_pop_particles).run_if(task_playing(INFO.id)),
+                respawn_on_hit
+                    .in_set(GameplaySet::Scoring)
+                    .run_if(task_playing(INFO.id)),
             )
-            .add_systems(OnEnter(AppState::Results), cleanup)
-            .add_systems(OnEnter(AppState::Menu), cleanup);
+            .add_systems(
+                OnEnter(AppState::Results),
+                cleanup.run_if(task_selected(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Menu),
+                cleanup.run_if(task_selected(INFO.id)),
+            );
     }
 }
 
@@ -125,10 +131,9 @@ fn far_position(rng: &mut SpidershotRng) -> Vec3 {
     )
 }
 
-/// Spawns the next target; odd indices are near, even indices are far.
 fn spawn_next(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     rng: &mut SpidershotRng,
     state: &mut SpidershotState,
@@ -140,7 +145,7 @@ fn spawn_next(
         far_position(rng)
     };
 
-    let entity = spawn_sphere(commands, meshes, material, position, RADIUS, None);
+    let entity = spawn_sphere(commands, target_meshes, material, position, RADIUS, None);
     commands.entity(entity).insert((
         SpidershotEntity,
         SpidershotTarget,
@@ -148,94 +153,46 @@ fn spawn_next(
     ));
 }
 
-fn spawn_backboard_wall(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let backboard_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(0xD6, 0xD9, 0xDE),
-        perceptual_roughness: 0.92,
-        metallic: 0.01,
-        reflectance: 0.2,
-        ..default()
-    });
-
-    let shadow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(0x0a, 0x0c, 0x0f, 0x99),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 1.0,
-        metallic: 0.0,
-        ..default()
-    });
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH, WALL_HEIGHT, WALL_DEPTH))),
-        MeshMaterial3d(backboard_mat),
-        Transform::from_xyz(0.0, WALL_HEIGHT * 0.5, WALL_Z),
-        SpidershotEntity,
-    ));
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH + 0.4, 0.002, 0.4))),
-        MeshMaterial3d(shadow_mat),
-        Transform::from_xyz(0.0, 0.0018, WALL_Z),
-        SpidershotEntity,
-    ));
-}
-
-fn spawn_pop_particles(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    material: &TargetMaterial,
-    pos: Vec3,
-    rng: &mut SpidershotRng,
-) {
-    let particle_mesh = meshes.add(Sphere::new(0.03));
-    for _ in 0..6 {
-        let vx = rng.gen_range(-1.8, 1.8);
-        let vy = rng.gen_range(-1.0, 2.0);
-        let vz = rng.gen_range(0.2, 1.8);
-
-        commands.spawn((
-            Mesh3d(particle_mesh.clone()),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
-            SpidershotPopParticle {
-                velocity: Vec3::new(vx, vy, vz),
-                timer: Timer::from_seconds(0.14, TimerMode::Once),
-            },
-            SpidershotEntity,
-        ));
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    backboard: Res<BackboardAssets>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<SpidershotRng>,
     mut state: ResMut<SpidershotState>,
     mut look: ResMut<PlayerLook>,
     mut cameras: Query<&mut Transform, With<PlayerCamera>>,
+    existing: Query<Entity, With<SpidershotEntity>>,
 ) {
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
     *look = PlayerLook::default();
     if let Ok(mut cam_t) = cameras.single_mut() {
         cam_t.translation = Vec3::new(0.0, 1.7, 0.0);
         cam_t.rotation = Quat::IDENTITY;
     }
 
-    spawn_backboard_wall(&mut commands, &mut meshes, &mut materials);
+    let (wall, shadow) = spawn_backboard_wall(
+        &mut commands,
+        &backboard,
+        WALL_WIDTH,
+        WALL_HEIGHT,
+        WALL_DEPTH,
+        WALL_Z,
+    );
+    commands.entity(wall).insert(SpidershotEntity);
+    commands.entity(shadow).insert(SpidershotEntity);
 
     state.index = 0;
-    spawn_next(&mut commands, &mut meshes, &material, &mut rng, &mut state);
+    spawn_next(&mut commands, &target_meshes, &material, &mut rng, &mut state);
 }
 
 fn respawn_on_hit(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<SpidershotRng>,
     mut state: ResMut<SpidershotState>,
@@ -243,33 +200,29 @@ fn respawn_on_hit(
     targets: Query<(Entity, &Transform), With<SpidershotTarget>>,
 ) {
     for hit in hits.read() {
-        let Some((_, hit_transform)) = targets.iter().find(|(entity, _)| *entity == hit.entity)
-        else {
+        let Ok((_, hit_transform)) = targets.get(hit.entity) else {
             continue;
         };
         let hit_pos = hit_transform.translation;
 
-        spawn_pop_particles(&mut commands, &mut meshes, &material, hit_pos, &mut rng);
+        let velocities = std::array::from_fn::<_, 6, _>(|_| {
+            Vec3::new(
+                rng.gen_range(-1.8, 1.8),
+                rng.gen_range(-1.0, 2.0),
+                rng.gen_range(0.2, 1.8),
+            )
+        });
+        spawn_pop_burst(
+            &mut commands,
+            &target_meshes,
+            &material.0,
+            hit_pos,
+            0.03,
+            0.14,
+            velocities,
+        );
         commands.entity(hit.entity).despawn();
-        spawn_next(&mut commands, &mut meshes, &material, &mut rng, &mut state);
-    }
-}
-
-fn update_pop_particles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut particles: Query<(Entity, &mut Transform, &mut SpidershotPopParticle)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut transform, mut particle) in &mut particles {
-        particle.timer.tick(time.delta());
-        if particle.timer.is_finished() {
-            commands.entity(entity).despawn();
-        } else {
-            transform.translation += particle.velocity * dt;
-            let frac = 1.0 - particle.timer.fraction();
-            transform.scale = Vec3::splat(frac);
-        }
+        spawn_next(&mut commands, &target_meshes, &material, &mut rng, &mut state);
     }
 }
 

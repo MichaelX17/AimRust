@@ -1,16 +1,15 @@
 //! Cylinder Micro-Adjustment aim task:
-//! 6 small stationary targets distributed across the entire giant cylinder room with wide separation.
+//! 24 small stationary targets distributed across the entire giant cylinder room with wide separation.
 //! Targets remain stationary and only despawn when hit by the player.
 
 pub mod types;
 
 use bevy::prelude::*;
 
-use crate::core::hit::{Miss, Target, TargetHit, TargetShape};
-use crate::core::score::RoundScore;
+use crate::core::hit::{GameplaySet, TargetHit};
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, TaskInfo, task_playing, task_selected};
-use crate::props::targets::TargetMaterial;
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo, task_playing, task_selected};
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 use types::*;
 
 pub const INFO: TaskInfo = TaskInfo {
@@ -18,7 +17,10 @@ pub const INFO: TaskInfo = TaskInfo {
     name: "Cylinder Micro",
     description: "Full-room high-verticality target micro-aiming on the giant cylinder",
     scoring: ScoringMode::Click,
+    arena: ArenaKind::Cylinder,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 pub fn plugin() -> impl Plugin {
@@ -36,10 +38,18 @@ impl Plugin for CylinderMicroPlugin {
             )
             .add_systems(
                 Update,
-                (handle_hits, handle_misses).run_if(task_playing(INFO.id)),
+                handle_hits
+                    .in_set(GameplaySet::Scoring)
+                    .run_if(task_playing(INFO.id)),
             )
-            .add_systems(OnEnter(AppState::Results), cleanup)
-            .add_systems(OnEnter(AppState::Menu), cleanup);
+            .add_systems(
+                OnEnter(AppState::Results),
+                cleanup.run_if(task_selected(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Menu),
+                cleanup.run_if(task_selected(INFO.id)),
+            );
     }
 }
 
@@ -54,20 +64,18 @@ fn polar_to_cartesian(yaw: f32, y: f32) -> Vec3 {
 fn sample_height(rng: &mut MicroRng) -> f32 {
     let roll = rng.gen_f32();
     if roll < 0.50 {
-        // 50% in Bottom cylinder (1.5m to 18.0m: eye-level and low elevation)
         rng.gen_range(1.5, 18.0)
     } else if roll < 0.85 {
-        // 35% in Mid cylinder (18.0m to 45.0m: comfortable upward elevation)
         rng.gen_range(18.0, 45.0)
     } else {
-        // 15% in Upper/Top cylinder (45.0m to 85.0m: steep high-angle flicks)
         rng.gen_range(45.0, 85.0)
     }
 }
 
 fn pick_separated_position(existing_positions: &[Vec3], rng: &mut MicroRng) -> Vec3 {
+    const MIN_SEP_SQ: f32 = MIN_TARGET_SEPARATION * MIN_TARGET_SEPARATION;
     let mut best_pos = Vec3::ZERO;
-    let mut max_min_dist = -1.0f32;
+    let mut max_min_dist_sq = -1.0f32;
 
     for _ in 0..30 {
         let yaw = rng.gen_range(0.0, std::f32::consts::TAU);
@@ -78,20 +86,23 @@ fn pick_separated_position(existing_positions: &[Vec3], rng: &mut MicroRng) -> V
             return candidate;
         }
 
-        let mut min_dist = f32::INFINITY;
+        let mut min_dist_sq = f32::INFINITY;
         for &existing in existing_positions {
-            let dist = candidate.distance(existing);
-            if dist < min_dist {
-                min_dist = dist;
+            let d2 = candidate.distance_squared(existing);
+            if d2 < min_dist_sq {
+                min_dist_sq = d2;
+                if min_dist_sq <= max_min_dist_sq {
+                    break;
+                }
             }
         }
 
-        if min_dist >= MIN_TARGET_SEPARATION {
+        if min_dist_sq >= MIN_SEP_SQ {
             return candidate;
         }
 
-        if min_dist > max_min_dist {
-            max_min_dist = min_dist;
+        if min_dist_sq > max_min_dist_sq {
+            max_min_dist_sq = min_dist_sq;
             best_pos = candidate;
         }
     }
@@ -101,79 +112,59 @@ fn pick_separated_position(existing_positions: &[Vec3], rng: &mut MicroRng) -> V
 
 fn spawn_single_target(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     pos: Vec3,
 ) -> Entity {
+    let entity = spawn_sphere(commands, target_meshes, material, pos, TARGET_RADIUS, None);
     commands
-        .spawn((
-            Mesh3d(meshes.add(Sphere::new(TARGET_RADIUS))),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
-            Target {
-                shape: TargetShape::Sphere {
-                    radius: TARGET_RADIUS,
-                },
-                lifetime: None,
-            },
-            MicroTarget,
-            CylinderMicroEntity,
-        ))
-        .id()
+        .entity(entity)
+        .insert((MicroTarget, CylinderMicroEntity));
+    entity
 }
 
 fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<MicroRng>,
+    existing: Query<Entity, With<CylinderMicroEntity>>,
 ) {
-    let mut spawned_positions = Vec::with_capacity(ACTIVE_TARGET_COUNT);
-    for _ in 0..ACTIVE_TARGET_COUNT {
-        let pos = pick_separated_position(&spawned_positions, &mut rng);
-        spawned_positions.push(pos);
-        spawn_single_target(&mut commands, &mut meshes, &material, pos);
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
+    let mut spawned_positions = [Vec3::ZERO; ACTIVE_TARGET_COUNT];
+    for i in 0..ACTIVE_TARGET_COUNT {
+        let pos = pick_separated_position(&spawned_positions[..i], &mut rng);
+        spawned_positions[i] = pos;
+        spawn_single_target(&mut commands, &target_meshes, &material, pos);
     }
 }
 
 fn handle_hits(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    material: Res<TargetMaterial>,
     mut hits: MessageReader<TargetHit>,
-    mut score: ResMut<RoundScore>,
     mut rng: ResMut<MicroRng>,
-    targets: Query<(Entity, &Transform), With<MicroTarget>>,
+    mut targets: Query<(Entity, &mut Transform), With<MicroTarget>>,
 ) {
     for hit in hits.read() {
-        let Ok((entity, _)) = targets.get(hit.entity) else {
+        if targets.get(hit.entity).is_err() {
             continue;
-        };
+        }
 
-        score.points += 10;
-        score.hits += 1;
-
-        // Despawn hit target
-        commands.entity(entity).despawn();
-
-        // Collect positions of all remaining active targets
-        let mut remaining_positions = Vec::with_capacity(ACTIVE_TARGET_COUNT);
+        let mut remaining_positions = [Vec3::ZERO; ACTIVE_TARGET_COUNT];
+        let mut count = 0;
         for (t_ent, transform) in &targets {
-            if t_ent != entity {
-                remaining_positions.push(transform.translation);
+            if t_ent != hit.entity && count < ACTIVE_TARGET_COUNT {
+                remaining_positions[count] = transform.translation;
+                count += 1;
             }
         }
 
-        // Spawn replacement target with large minimum separation
-        let pos = pick_separated_position(&remaining_positions, &mut rng);
-        spawn_single_target(&mut commands, &mut meshes, &material, pos);
-    }
-}
-
-fn handle_misses(mut misses: MessageReader<Miss>, mut score: ResMut<RoundScore>) {
-    for _ in misses.read() {
-        score.points -= 3;
-        score.misses += 1;
+        let pos = pick_separated_position(&remaining_positions[..count], &mut rng);
+        if let Ok((_, mut transform)) = targets.get_mut(hit.entity) {
+            transform.translation = pos;
+        }
     }
 }
 

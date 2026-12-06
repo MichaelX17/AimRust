@@ -38,9 +38,18 @@ mkdir -p \
 
 install -m 755 "$BIN" "$APPDIR/usr/bin/AimRust"
 
-# Assets bundling (Bevy expects assets/ directory alongside the executable or working dir)
+# Assets bundling (copy only runtime-required assets; excludes unused models/duplicate icons)
 if [ -d "$ROOT/assets" ]; then
-  cp -r "$ROOT/assets" "$APPDIR/usr/bin/assets"
+  mkdir -p "$APPDIR/usr/bin/assets/models" "$APPDIR/usr/bin/assets/audio"
+  if [ -f "$ROOT/assets/models/pistol.glb" ]; then
+    install -m 644 "$ROOT/assets/models/pistol.glb" "$APPDIR/usr/bin/assets/models/pistol.glb"
+  fi
+  if [ -d "$ROOT/assets/audio" ]; then
+    cp -r "$ROOT/assets/audio/." "$APPDIR/usr/bin/assets/audio/"
+  fi
+  if [ -f "$ROOT/assets/LICENSES.md" ]; then
+    install -m 644 "$ROOT/assets/LICENSES.md" "$APPDIR/usr/bin/assets/LICENSES.md"
+  fi
 fi
 
 chmod -R a+rX "$APPDIR"

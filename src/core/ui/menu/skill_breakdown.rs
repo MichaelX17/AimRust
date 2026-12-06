@@ -1,65 +1,76 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use bevy_egui::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use bevy_egui::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use super::components::{self, CardIcon};
 use super::stats::{DAILY_GOAL_HITS, DashStats};
-use crate::core::ui::widgets;
+use crate::core::ui::{fonts, theme, widgets};
 
-const TILE_H: f32 = 52.0;
 const TILE_GAP: f32 = 8.0;
-const RING: [Color32; 4] = [
-    Color32::from_rgb(218, 232, 245), // crisp ice-white
-    widgets::TARGET_YELLOW,           // #FFD60A saturated target yellow
-    widgets::TARGET_YELLOW_DIM,       // #F5B700 warm amber
-    Color32::from_rgb(108, 120, 142), // cool slate
-];
+
+fn ring_colors() -> [Color32; 4] {
+    [
+        theme::chart_line(),
+        widgets::target_yellow(),
+        widgets::target_yellow_dim(),
+        widgets::text_subtle(),
+    ]
+}
 
 pub fn render_skill_breakdown(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) {
     widgets::fixed_card(ui, size, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+
         components::card_header(
             ui,
             CardIcon::Bars,
-            widgets::TARGET_YELLOW,
+            widgets::target_yellow(),
             "Skill Breakdown",
             None,
             |ui| {
                 ui.label(
                     egui::RichText::new("Session Telemetry")
-                        .size(11.5)
-                        .color(widgets::TEXT_SUBTLE),
+                        .font(fonts::regular(11.5))
+                        .color(widgets::text_subtle()),
                 );
             },
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
 
-        // Donut takes whatever the 2x2 stat grid leaves free.
-        let tiles_h = TILE_H * 2.0 + TILE_GAP;
-        let donut_h = (ui.available_height() - tiles_h - 10.0).clamp(80.0, 200.0);
+        // Allocate donut + 2x2 tile grid strictly inside remaining height so nothing ever clips.
+        let avail_h = ui.available_height().max(120.0);
+        let gap_below_donut = 10.0;
+        let min_donut_h = 64.0;
+        let max_tile_h = ((avail_h - min_donut_h - gap_below_donut - TILE_GAP) * 0.5).max(36.0);
+        let tile_h = (avail_h * 0.23).clamp(40.0, 52.0).min(max_tile_h).floor();
+        let tiles_h = tile_h * 2.0 + TILE_GAP;
+        let donut_h = (avail_h - tiles_h - gap_below_donut).max(min_donut_h);
+
         let (donut, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), donut_h), Sense::hover());
         draw_donut(ui, donut, stats);
-        ui.add_space(8.0);
+        ui.add_space(gap_below_donut);
 
         let (area, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), tiles_h), Sense::hover());
-        let w = (area.width() - TILE_GAP) * 0.5;
+        let w = ((area.width() - TILE_GAP) * 0.5).max(40.0);
         let avg = stats
             .avg_ms_per_hit
             .map_or("—".to_string(), |ms| format!("{ms:.0} ms"));
         let goal_met = stats.hits_today >= DAILY_GOAL_HITS;
+        let ring = ring_colors();
         let tiles = [
-            ("Avg TTK", avg, RING[0], false),
+            ("Avg TTK", avg, ring[0], false),
             (
                 "Hits vs. Misses",
                 format!("{} / {}", stats.hits, stats.misses),
-                widgets::TARGET_YELLOW,
+                widgets::target_yellow(),
                 false,
             ),
             (
                 "Best Streak",
                 format!("{} hits", stats.best_round_hits),
-                widgets::POSITIVE,
+                widgets::positive(),
                 false,
             ),
             (
@@ -69,15 +80,15 @@ pub fn render_skill_breakdown(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) 
                     stats.hits_today.min(DAILY_GOAL_HITS),
                     DAILY_GOAL_HITS
                 ),
-                widgets::ACCENT_CYAN,
+                widgets::accent_cyan(),
                 goal_met,
             ),
         ];
         for (i, (label, value, color, check)) in tiles.iter().enumerate() {
             let (col, row) = ((i % 2) as f32, (i / 2) as f32);
             let rect = Rect::from_min_size(
-                area.min + Vec2::new(col * (w + TILE_GAP), row * (TILE_H + TILE_GAP)),
-                Vec2::new(w, TILE_H),
+                area.min + Vec2::new(col * (w + TILE_GAP), row * (tile_h + TILE_GAP)),
+                Vec2::new(w, tile_h),
             );
             stat_tile(ui, rect, label, value, *color, *check);
         }
@@ -87,9 +98,10 @@ pub fn render_skill_breakdown(ui: &mut egui::Ui, size: Vec2, stats: &DashStats) 
 fn draw_donut(ui: &egui::Ui, rect: Rect, stats: &DashStats) {
     let p = ui.painter_at(rect);
     let c = rect.center();
-    let outer = (rect.height() * 0.5 - 2.0).min(rect.width() * 0.4);
-    let thick = (outer * 0.30).clamp(10.0, 22.0);
+    let outer = (rect.height() * 0.5 - 2.0).min(rect.width() * 0.36).max(20.0);
+    let thick = (outer * 0.24).clamp(7.0, 15.0);
     let radius = outer - thick * 0.5;
+    let inner_r = (outer - thick).max(14.0);
 
     let weights: Vec<f32> = if stats.task_hits.is_empty() {
         vec![35.0, 28.0, 22.0, 15.0]
@@ -99,6 +111,7 @@ fn draw_donut(ui: &egui::Ui, rect: Rect, stats: &DashStats) {
     let total: f32 = weights.iter().sum::<f32>().max(1.0);
     let gap = if weights.len() > 1 { 0.04 } else { 0.0 };
     let mut start = -FRAC_PI_2;
+    let ring = ring_colors();
     for (i, w) in weights.iter().enumerate() {
         let sweep = w / total * TAU;
         let (a0, a1) = (start + gap * 0.5, start + sweep - gap * 0.5);
@@ -109,72 +122,79 @@ fn draw_donut(ui: &egui::Ui, rect: Rect, stats: &DashStats) {
                 c + Vec2::new(a.cos(), a.sin()) * radius
             })
             .collect();
-        p.add(egui::Shape::line(pts, Stroke::new(thick, RING[i % 4])));
+        p.add(egui::Shape::line(pts, Stroke::new(thick, ring[i % 4])));
         start += sweep;
     }
 
+    let pct_size = (inner_r * 0.56).clamp(11.0, 19.0);
+    let sub_size = (inner_r * 0.29).clamp(8.5, 10.5);
     p.text(
-        c - Vec2::new(0.0, 7.0),
+        c - Vec2::new(0.0, inner_r * 0.20),
         Align2::CENTER_CENTER,
         format!("{:.0}%", stats.accuracy_pct()),
-        FontId::monospace(21.0),
-        Color32::WHITE,
+        fonts::mono(pct_size),
+        widgets::text(),
     );
     p.text(
-        c + Vec2::new(0.0, 12.0),
+        c + Vec2::new(0.0, inner_r * 0.32),
         Align2::CENTER_CENTER,
         "Accuracy",
-        FontId::proportional(11.0),
-        widgets::TEXT_SUBTLE,
+        fonts::regular(sub_size),
+        widgets::text_subtle(),
     );
 }
 
-/// Exact vertical accent-bar mini-stat card styling from 01-MAIN_REFERENCE.jpg:
-/// Muted label on top, vertical colored accent bar immediately left of tabular value.
+/// Vertical accent-bar mini-stat tile sized proportionally so labels and values
+/// remain crisp and centered at every responsive card height.
 fn stat_tile(ui: &mut egui::Ui, rect: Rect, label: &str, value: &str, color: Color32, check: bool) {
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, egui::CornerRadius::same(8), widgets::SURFACE_2);
+    p.rect_filled(rect, egui::CornerRadius::same(8), widgets::surface_2());
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(8),
-        Stroke::new(1.0, widgets::BORDER),
+        Stroke::new(1.0, widgets::border()),
         egui::StrokeKind::Inside,
     );
 
+    let h = rect.height();
     let x = rect.left() + 11.0;
+    let label_size = (h * 0.22).clamp(9.5, 11.0);
+    let value_size = (h * 0.28).clamp(11.5, 14.5);
+    let label_y = rect.top() + h * 0.30;
+    let value_y = rect.top() + h * 0.69;
+
     p.text(
-        Pos2::new(x, rect.top() + 14.0),
+        Pos2::new(x, label_y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(11.0),
-        widgets::TEXT_SUBTLE,
+        fonts::medium(label_size),
+        widgets::text_weak(),
     );
 
-    // Vertical accent bar immediately to the left of the metric value
-    let bar_rect = Rect::from_min_size(Pos2::new(x, rect.top() + 26.0), Vec2::new(2.5, 14.0));
+    let bar_h = (h * 0.27).clamp(10.0, 14.0);
+    let bar_rect = Rect::from_center_size(Pos2::new(x + 1.25, value_y), Vec2::new(2.5, bar_h));
     p.rect_filled(bar_rect, egui::CornerRadius::same(1), color);
 
     let value_x = x + 8.0;
-    let value_y = rect.top() + 33.0;
     let galley = ui
         .painter()
-        .layout_no_wrap(value.to_string(), FontId::monospace(14.5), Color32::WHITE);
+        .layout_no_wrap(value.to_string(), fonts::mono(value_size), widgets::text());
     let width = galley.size().x;
     p.galley(
         Pos2::new(value_x, value_y - galley.size().y * 0.5),
         galley,
-        Color32::WHITE,
+        widgets::text(),
     );
 
-    if check {
+    if check && value_x + width + 20.0 <= rect.right() {
         let c = Pos2::new(value_x + width + 12.0, value_y);
-        let s = Stroke::new(1.6, widgets::POSITIVE);
-        p.circle_stroke(c, 6.5, Stroke::new(1.2, widgets::POSITIVE));
+        let s = Stroke::new(1.6, widgets::positive());
+        p.circle_stroke(c, 6.0, Stroke::new(1.2, widgets::positive()));
         p.add(egui::Shape::line(
             vec![
-                c + Vec2::new(-2.6, 0.0),
-                c + Vec2::new(-0.6, 2.0),
-                c + Vec2::new(2.8, -2.2),
+                c + Vec2::new(-2.4, 0.0),
+                c + Vec2::new(-0.5, 1.9),
+                c + Vec2::new(2.6, -2.0),
             ],
             s,
         ));

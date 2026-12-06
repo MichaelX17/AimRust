@@ -2,14 +2,16 @@
 
 use bevy_egui::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2};
 
-use crate::core::ui::widgets;
+use crate::core::ui::{theme, widgets};
 
 /// Plot area inside a chart rect (room for y labels left, x labels below).
+/// Always guarantees `min.x <= max.x` and `min.y <= max.y` so clamping never panics.
 pub fn plot_rect(rect: Rect, left_pad: f32) -> Rect {
-    Rect::from_min_max(
-        Pos2::new(rect.left() + left_pad, rect.top() + 6.0),
-        Pos2::new(rect.right() - 8.0, rect.bottom() - 20.0),
-    )
+    let min_x = (rect.left() + left_pad).min(rect.right());
+    let max_x = (rect.right() - 10.0).max(min_x);
+    let min_y = (rect.top() + 6.0).min(rect.bottom());
+    let max_y = (rect.bottom() - 20.0).max(min_y);
+    Rect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y))
 }
 
 /// Catmull-Rom spline through `pts`, `steps` samples per segment.
@@ -42,6 +44,8 @@ pub fn smooth(pts: &[Pos2], steps: usize) -> Vec<Pos2> {
 /// Vertical gradient under a curve, from `top` (at the curve) to `bottom` (baseline).
 pub fn area_fill(painter: &Painter, curve: &[Pos2], baseline: f32, top: Color32, bottom: Color32) {
     let mut mesh = egui::Mesh::default();
+    mesh.vertices.reserve(curve.len() * 2);
+    mesh.indices.reserve(curve.len().saturating_sub(1) * 6);
     for (i, p) in curve.iter().enumerate() {
         mesh.colored_vertex(*p, top);
         mesh.colored_vertex(Pos2::new(p.x, baseline), bottom);
@@ -55,46 +59,66 @@ pub fn area_fill(painter: &Painter, curve: &[Pos2], baseline: f32, top: Color32,
 }
 
 /// Curve with a soft glow underneath.
-pub fn glow_line(painter: &Painter, curve: &[Pos2], color: Color32, width: f32) {
+pub fn glow_line(painter: &Painter, curve: Vec<Pos2>, color: Color32, width: f32) {
     painter.add(egui::Shape::line(
-        curve.to_vec(),
+        curve.clone(),
         Stroke::new(width + 4.0, color.gamma_multiply(0.14)),
     ));
-    painter.add(egui::Shape::line(curve.to_vec(), Stroke::new(width, color)));
+    painter.add(egui::Shape::line(curve, Stroke::new(width, color)));
 }
 
 /// Horizontal gridlines with right-aligned y labels (top to bottom), optional
 /// vertical gridlines and centered x labels.
-pub fn grid(painter: &Painter, plot: Rect, y_labels: &[String], x_labels: &[String], vertical: bool) {
-    let label_color = widgets::TEXT_SUBTLE;
+pub fn grid<Y: AsRef<str>, X: AsRef<str>>(
+    painter: &Painter,
+    plot: Rect,
+    y_labels: &[Y],
+    x_labels: &[X],
+    vertical: bool,
+) {
+    let label_color = widgets::text_subtle();
     let rows = y_labels.len().max(2) - 1;
     for (i, label) in y_labels.iter().enumerate() {
         let y = plot.top() + plot.height() * i as f32 / rows as f32;
         painter.line_segment(
             [Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)],
-            Stroke::new(1.0, widgets::GRID),
+            Stroke::new(1.0, widgets::grid()),
         );
         painter.text(
             Pos2::new(plot.left() - 8.0, y),
             Align2::RIGHT_CENTER,
-            label,
+            label.as_ref(),
             FontId::monospace(10.5),
             label_color,
         );
     }
-    let cols = x_labels.len().max(2) - 1;
+    let count = x_labels.len();
+    let cols = count.max(2) - 1;
     for (i, label) in x_labels.iter().enumerate() {
-        let x = plot.left() + plot.width() * i as f32 / cols as f32;
+        let x = if count == 1 {
+            plot.center().x
+        } else {
+            plot.left() + plot.width() * i as f32 / cols as f32
+        };
         if vertical {
             painter.line_segment(
                 [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
-                Stroke::new(1.0, widgets::GRID.gamma_multiply(0.7)),
+                Stroke::new(1.0, widgets::grid().gamma_multiply(0.7)),
             );
         }
+        let align = if count <= 1 {
+            Align2::CENTER_TOP
+        } else if i == 0 {
+            Align2::LEFT_TOP
+        } else if i + 1 == count {
+            Align2::RIGHT_TOP
+        } else {
+            Align2::CENTER_TOP
+        };
         painter.text(
             Pos2::new(x, plot.bottom() + 5.0),
-            Align2::CENTER_TOP,
-            label,
+            align,
+            label.as_ref(),
             FontId::monospace(10.5),
             label_color,
         );
@@ -137,20 +161,26 @@ pub fn y_scale(max: f32, count: usize, fmt: impl Fn(f32) -> String) -> Vec<Strin
 pub fn node_with_tooltip(painter: &Painter, node: Pos2, bounds: Rect, text: &str, delta: Option<(String, bool)>) {
     painter.line_segment(
         [node, Pos2::new(node.x, bounds.bottom())],
-        Stroke::new(1.0, widgets::ACCENT_CYAN.gamma_multiply(0.45)),
+        Stroke::new(1.0, widgets::accent_cyan().gamma_multiply(0.45)),
     );
-    painter.circle_filled(node, 8.0, widgets::ACCENT_CYAN_GLOW.gamma_multiply(0.25));
-    painter.circle_filled(node, 4.5, Color32::WHITE);
-    painter.circle_stroke(node, 4.5, Stroke::new(1.5, widgets::ACCENT_CYAN));
+    painter.circle_filled(node, 8.0, widgets::accent_cyan_glow().gamma_multiply(0.25));
+    painter.circle_filled(node, 4.5, theme::chart_line());
+    painter.circle_stroke(node, 4.5, Stroke::new(1.5, widgets::accent_cyan()));
 
     let size = Vec2::new(88.0, if delta.is_some() { 40.0 } else { 24.0 });
     let half = size.x * 0.5;
     // Keep the pill inside the chart horizontally while the tip stays on the node.
-    let cx = node.x.clamp(bounds.left() + half, bounds.right() - half);
+    let min_cx = bounds.left() + half;
+    let max_cx = bounds.right() - half;
+    let cx = if min_cx <= max_cx {
+        node.x.clamp(min_cx, max_cx)
+    } else {
+        bounds.center().x
+    };
     let bottom = (node.y - 12.0).max(bounds.top() + size.y);
     let pill = Rect::from_min_size(Pos2::new(cx - half, bottom - size.y), size);
-    let fill = widgets::SURFACE_HOVER;
-    let border = Stroke::new(1.0, Color32::from_rgb(76, 86, 102));
+    let fill = widgets::surface_hover();
+    let border = Stroke::new(1.0, theme::border_hover());
     painter.rect_filled(pill, egui::CornerRadius::same(7), fill);
     painter.rect_stroke(pill, egui::CornerRadius::same(7), border, egui::StrokeKind::Inside);
     painter.add(egui::Shape::convex_polygon(
@@ -168,10 +198,10 @@ pub fn node_with_tooltip(painter: &Painter, node: Pos2, bounds: Rect, text: &str
         Align2::CENTER_CENTER,
         text,
         FontId::monospace(12.5),
-        Color32::WHITE,
+        widgets::text(),
     );
     if let Some((delta, positive)) = delta {
-        let color = if positive { widgets::POSITIVE } else { widgets::NEGATIVE };
+        let color = if positive { widgets::positive() } else { widgets::negative() };
         painter.text(
             Pos2::new(pill.center().x, pill.bottom() - 11.5),
             Align2::CENTER_CENTER,
@@ -179,5 +209,20 @@ pub fn node_with_tooltip(painter: &Painter, node: Pos2, bounds: Rect, text: &str
             FontId::monospace(10.5),
             color,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plot_rect_never_inverts_on_tiny_rects() {
+        let tiny = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(4.0, 4.0));
+        let plot = plot_rect(tiny, 44.0);
+        assert!(plot.left() <= plot.right());
+        assert!(plot.top() <= plot.bottom());
+        let clamped = 5.0_f32.clamp(plot.top(), plot.bottom());
+        assert!(clamped.is_finite());
     }
 }

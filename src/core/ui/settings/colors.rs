@@ -2,43 +2,7 @@ use bevy_egui::egui::{self, Align, Layout};
 
 use crate::core::config::Settings;
 use crate::core::ui::widgets;
-use super::components::{self, ROW_HEIGHT, SettingsCategory};
-
-pub fn render_environment_card(
-    ui: &mut egui::Ui,
-    width: f32,
-    height: f32,
-    settings: &mut Settings,
-) {
-    components::settings_card(
-        ui,
-        width,
-        height,
-        SettingsCategory::Environment,
-        "ENVIRONMENT",
-        |ui| {
-            environment_controls(ui, settings);
-        },
-    );
-}
-
-pub fn render_target_ui_card(
-    ui: &mut egui::Ui,
-    width: f32,
-    height: f32,
-    settings: &mut Settings,
-) {
-    components::settings_card(
-        ui,
-        width,
-        height,
-        SettingsCategory::TargetUi,
-        "TARGET & UI",
-        |ui| {
-            target_ui_controls(ui, settings);
-        },
-    );
-}
+use super::components::{self, ROW_HEIGHT};
 
 pub fn environment_controls(ui: &mut egui::Ui, settings: &mut Settings) {
     color_row(ui, "Floor", &mut settings.colors.floor);
@@ -46,9 +10,8 @@ pub fn environment_controls(ui: &mut egui::Ui, settings: &mut Settings) {
     color_row(ui, "Walls", &mut settings.colors.walls);
 }
 
-pub fn target_ui_controls(ui: &mut egui::Ui, settings: &mut Settings) {
-    color_row(ui, "Target color", &mut settings.colors.target);
-    color_row(ui, "UI accent", &mut settings.colors.background_accent);
+pub fn ui_controls(ui: &mut egui::Ui, settings: &mut Settings) {
+    color_row(ui, "UI accent", &mut settings.appearance.accent);
 }
 
 fn color_row(ui: &mut egui::Ui, label: &str, color: &mut [u8; 3]) {
@@ -61,7 +24,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: &mut [u8; 3]) {
                 egui::Label::new(
                     egui::RichText::new(label)
                         .size(13.0)
-                        .color(widgets::TEXT_WEAK),
+                        .color(widgets::text_weak()),
                 )
                 .truncate(),
             );

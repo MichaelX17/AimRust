@@ -98,21 +98,19 @@ fn read_scores() -> Scores {
     }
 }
 
-/// Writes all scores; no-op on I/O failure.
+/// Writes all scores atomically; no-op on I/O failure.
 pub fn save_scores(scores: &Scores) {
     let Some(path) = scores_path() else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(text) = toml::to_string_pretty(scores) {
-        let _ = std::fs::write(&path, text);
+        crate::core::config::write_file_atomic(&path, &text);
     }
 }
 
 /// Appends the finished round, trims history, updates the best score for the
-/// task+duration and writes the file once.
+/// task+duration and writes the file once. Hardcore (DOA) failures do not
+/// overwrite personal bests or pollute score history with 0-point runs.
 fn record_results(
     selected: Res<SelectedTask>,
     score: Res<RoundScore>,
@@ -121,6 +119,19 @@ fn record_results(
     mut last: ResMut<LastOutcome>,
 ) {
     let duration = timer.duration.round().max(0.0) as u32;
+    let key = duration.to_string();
+
+    if timer.doa_failed {
+        last.new_best = false;
+        last.best = scores
+            .tasks
+            .get(selected.0)
+            .and_then(|task| task.best.get(&key))
+            .map(|best| best.score)
+            .unwrap_or(0);
+        return;
+    }
+
     let total_score = score.points.max(0);
     let record = RoundRecord {
         unix_secs: unix_now(),
@@ -128,7 +139,7 @@ fn record_results(
         score: total_score,
         hits: score.hits,
         misses: score.misses,
-        tracking_ms: score.tracking_ms.floor() as u64,
+        tracking_ms: score.tracking_ms.max(0.0).floor() as u64,
     };
 
     let timestamp = record.unix_secs;
@@ -138,7 +149,6 @@ fn record_results(
         task.recent.drain(0..task.recent.len() - MAX_RECENT);
     }
 
-    let key = duration.to_string();
     let previous_best = task.best.get(&key).map(|best| best.score);
     match previous_best {
         Some(best) if total_score <= best => {

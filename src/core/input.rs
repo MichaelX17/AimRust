@@ -1,10 +1,11 @@
 use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused};
 
 use crate::core::ads::{AdsState, HEADHUNTER_ZOOM_RATIO};
 use crate::core::camera::{PlayerCamera, PLAYER_POS};
 use crate::core::config::Settings;
+use crate::core::hit::GameplaySet;
 use crate::core::state::AppState;
 
 /// Degrees per mouse count at sensitivity 1.0.
@@ -36,7 +37,10 @@ impl Plugin for InputPlugin {
             .add_systems(Update, (sync_cursor, update_fov))
             .add_systems(
                 Update,
-                (mouse_look.after(sync_cursor), shoot).run_if(in_state(AppState::Playing)),
+                (mouse_look.after(sync_cursor), shoot)
+                    .chain()
+                    .in_set(GameplaySet::Input)
+                    .run_if(in_state(AppState::Playing)),
             );
     }
 }
@@ -53,21 +57,27 @@ fn reset_look(
 }
 
 /// Grabs/hides the cursor during Countdown and Playing, frees it elsewhere.
+/// Also re-locks cursor on focus regain so Alt-Tab during play does not leave it unlocked.
 fn sync_cursor(
     state: Res<State<AppState>>,
     mut cursor_free: ResMut<CursorFree>,
+    mut focus_events: MessageReader<WindowFocused>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
-    if !state.is_changed() {
+    let regained_focus = focus_events.read().any(|e| e.focused);
+    if !state.is_changed() && !regained_focus {
         return;
     }
 
     let in_game = matches!(*state.get(), AppState::Countdown | AppState::Playing);
-    cursor_free.0 = !in_game;
+    if state.is_changed() {
+        cursor_free.0 = !in_game;
+    }
 
+    let should_lock = in_game && !cursor_free.0;
     for mut cursor in &mut cursors {
-        cursor.visible = !in_game;
-        cursor.grab_mode = if in_game {
+        cursor.visible = !should_lock;
+        cursor.grab_mode = if should_lock {
             CursorGrabMode::Locked
         } else {
             CursorGrabMode::None
@@ -98,7 +108,7 @@ pub fn mouse_look(
 
     let zoom = 1.0 + (HEADHUNTER_ZOOM_RATIO - 1.0) * ads.progress;
     let deg = (settings.sens / zoom) * BASE_DEG_PER_COUNT;
-    look.yaw -= delta.x * deg;
+    look.yaw = (look.yaw - delta.x * deg + 180.0).rem_euclid(360.0) - 180.0;
     look.pitch = (look.pitch - delta.y * deg).clamp(-89.0, 89.0);
 
     if let Some(mut transform) = cameras.iter_mut().next() {
@@ -114,21 +124,26 @@ pub fn mouse_look(
 /// Derives the vertical FOV from the horizontal FOV and window aspect.
 fn update_fov(
     settings: Res<Settings>,
+    ads: Res<AdsState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<&mut Projection, With<PlayerCamera>>,
     mut applied: Local<Option<(f32, f32)>>,
 ) {
+    if ads.progress > 0.0 {
+        return;
+    }
     let Some(window) = windows.iter().next() else {
         return;
     };
-    let aspect = window.width() / window.height().max(1.0);
+    let aspect = window.width().max(1.0) / window.height().max(1.0);
+    let fov_h = settings.fov_h.clamp(30.0, 160.0);
 
-    if *applied == Some((settings.fov_h, aspect)) {
+    if *applied == Some((fov_h, aspect)) {
         return;
     }
-    *applied = Some((settings.fov_h, aspect));
+    *applied = Some((fov_h, aspect));
 
-    let half_h = settings.fov_h.to_radians() * 0.5;
+    let half_h = fov_h.to_radians() * 0.5;
     let vertical = 2.0 * (half_h.tan() / aspect).atan();
 
     for mut projection in &mut cameras {
@@ -159,15 +174,6 @@ fn shoot(
             return;
         }
         ads_state.fire_cooldown.reset();
-
-        // Recoil pitch +0.042 rad up to cap of 0.14 rad
-        ads_state.current_recoil_pitch = (ads_state.current_recoil_pitch + 0.042).min(0.14);
-
-        // Tiny horizontal jitter ±0.005 rad
-        let jitter = if ((time.elapsed_secs_wrapped() * 1000.0) as u32).is_multiple_of(2) { 0.005 } else { -0.005 };
-        ads_state.current_recoil_yaw = (ads_state.current_recoil_yaw + jitter).clamp(-0.02, 0.02);
-
-        // Reset gun kick timer
         ads_state.gun_kick_timer.reset();
     }
 

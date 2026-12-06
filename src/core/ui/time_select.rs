@@ -1,17 +1,19 @@
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, Window};
 use bevy_egui::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind, Vec2,
+    self, Align, Align2, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
+    Vec2, pos2,
 };
 use bevy_egui::EguiContexts;
 
+use crate::core::config::Settings;
 use crate::core::round::RoundDuration;
-use crate::core::settings::UserSettings;
 use crate::core::state::AppState;
-use crate::core::task_api::{SelectedTask, TaskRegistry};
+use crate::core::task_api::{ArenaKind, SelectedTask, TaskRegistry};
+use crate::core::ui::icons::{self, Icon};
 use crate::core::ui::menu::components;
-use crate::core::ui::widgets;
+use crate::core::ui::time_select_toggles::{render_hardcore_toggle, render_map_time_toggle};
+use crate::core::ui::{fonts, theme, widgets};
 
 const PRESETS: [(u32, &str, &str); 5] = [
     (30, "0:30", "30 sec"),
@@ -27,7 +29,7 @@ pub fn time_select_ui(
     registry: Res<TaskRegistry>,
     selected: Res<SelectedTask>,
     mut duration: ResMut<RoundDuration>,
-    mut settings: ResMut<UserSettings>,
+    mut settings: ResMut<Settings>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else { return; };
@@ -47,19 +49,17 @@ pub fn time_select_ui(
         return;
     }
 
-    let task_name = registry
-        .0
-        .iter()
-        .find(|t| t.id == selected.0)
-        .map(|t| t.name)
-        .unwrap_or("Selected Task");
+    let task_info = registry.0.iter().find(|t| t.id == selected.0);
+    let task_name = task_info.map(|t| t.name).unwrap_or("Selected Task");
+    let supports_day_night = task_info.is_none_or(|t| t.arena == ArenaKind::Default);
 
     widgets::page(ctx, "time_select_modal", size, |ui| {
         let inner = widgets::page_inner(size);
         let (page_rect, _) = ui.allocate_exact_size(inner, Sense::hover());
 
-        let modal_w = (page_rect.width() - 32.0).clamp(360.0, 500.0);
-        let modal_h = 360.0_f32.min(page_rect.height() - 24.0).max(300.0);
+        let modal_w = (page_rect.width() - 32.0).clamp(360.0, 520.0);
+        let desired_h: f32 = if supports_day_night { 456.0 } else { 376.0 };
+        let modal_h = desired_h.min(page_rect.height() - 24.0).max(310.0);
         let modal_rect = Rect::from_center_size(page_rect.center(), Vec2::new(modal_w, modal_h));
 
         let mut modal_ui = ui.new_child(
@@ -74,15 +74,21 @@ pub fn time_select_ui(
 
             render_header(ui, task_name);
             ui.add_space(16.0);
+            theme::divider(ui);
+            ui.add_space(16.0);
 
             render_duration_selector(ui, &mut duration.0);
-            ui.add_space(16.0);
+            ui.add_space(14.0);
+
+            if supports_day_night {
+                render_map_time_toggle(ui, &mut settings.map_time_of_day);
+                ui.add_space(12.0);
+            }
 
             render_hardcore_toggle(ui, &mut settings.doa_mode_enabled);
 
-            // Responsive flexible spacer pushing footer down with generous bottom padding.
             let footer_h = 36.0;
-            let bottom_padding = 10.0; // 10px inside card + 16px card border shrink = 26px clearance
+            let bottom_padding = 8.0;
             let remaining = (ui.available_height() - footer_h - bottom_padding).max(18.0);
             ui.add_space(remaining);
 
@@ -94,20 +100,28 @@ pub fn time_select_ui(
 
 fn render_header(ui: &mut egui::Ui, task_name: &str) {
     ui.horizontal(|ui| {
-        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
         let p = ui.painter_at(icon_rect);
-        let c = icon_rect.center();
-        p.circle_filled(c, 15.0, widgets::SURFACE_2);
-        p.circle_stroke(c, 15.0, Stroke::new(1.0, widgets::BORDER));
-        p.circle_stroke(c, 8.0, Stroke::new(1.6, widgets::TARGET_YELLOW));
-        p.line_segment([c, c + Vec2::new(0.0, -4.5)], Stroke::new(1.6, widgets::TARGET_YELLOW));
-        p.line_segment([c, c + Vec2::new(3.5, 2.0)], Stroke::new(1.6, widgets::TARGET_YELLOW));
+        p.rect_filled(
+            icon_rect,
+            CornerRadius::same(10),
+            theme::with_alpha(widgets::target_yellow(), 26),
+        );
+        icons::paint(&p, Icon::Clock, icon_rect.center(), 18.0, widgets::target_yellow());
 
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.label(RichText::new("Round Setup").size(18.0).strong().color(widgets::TEXT));
-            ui.label(RichText::new(task_name).size(12.0).color(widgets::TEXT_SUBTLE));
+            ui.label(
+                RichText::new("Round Setup")
+                    .font(fonts::bold(18.0))
+                    .color(widgets::text()),
+            );
+            ui.label(
+                RichText::new(task_name)
+                    .font(fonts::regular(12.0))
+                    .color(widgets::text_subtle()),
+            );
         });
     });
 }
@@ -119,19 +133,17 @@ fn render_duration_selector(ui: &mut egui::Ui, selected_secs: &mut u32) {
             let formatted = format!("{:02}:{:02}", *selected_secs / 60, *selected_secs % 60);
             ui.label(
                 RichText::new(formatted)
-                    .monospace()
-                    .size(13.0)
-                    .strong()
-                    .color(widgets::TARGET_YELLOW),
+                    .font(fonts::mono(13.0))
+                    .color(widgets::target_yellow()),
             );
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 
     let gap = 8.0;
     let total_w = ui.available_width();
     let tile_w = ((total_w - gap * (PRESETS.len() - 1) as f32) / PRESETS.len() as f32).max(48.0);
-    let tile_h = 58.0;
+    let tile_h = 60.0;
 
     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, tile_h), Sense::hover());
     for (idx, (secs, time_str, caption)) in PRESETS.iter().enumerate() {
@@ -143,32 +155,36 @@ fn render_duration_selector(ui: &mut egui::Ui, selected_secs: &mut u32) {
             .interact(rect, ui.id().with(("preset", *secs)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let active = *selected_secs == *secs;
-        let (fill, stroke, time_color) = if active {
-            (widgets::SURFACE_HOVER, Stroke::new(1.5, widgets::TARGET_YELLOW), Color32::WHITE)
-        } else if response.hovered() {
-            (widgets::SURFACE_HOVER, Stroke::new(1.0, Color32::from_rgb(72, 80, 96)), widgets::TEXT)
+        let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered());
+
+        let fill = if active {
+            theme::with_alpha(widgets::accent_cyan(), 28)
         } else {
-            (widgets::SURFACE_2, Stroke::new(1.0, widgets::BORDER), widgets::TEXT)
+            theme::lerp_color(widgets::surface_2(), widgets::surface_hover(), hover)
+        };
+        let stroke = if active {
+            Stroke::new(1.5, widgets::accent_cyan())
+        } else {
+            Stroke::new(1.0, theme::lerp_color(widgets::border(), theme::border_hover(), hover))
         };
 
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, CornerRadius::same(10), fill);
-        p.rect_stroke(rect, CornerRadius::same(10), stroke, StrokeKind::Inside);
+        p.rect_filled(rect, CornerRadius::same(12), fill);
+        p.rect_stroke(rect, CornerRadius::same(12), stroke, StrokeKind::Inside);
 
-        if active {
-            p.rect_filled(
-                Rect::from_min_size(Pos2::new(rect.center().x - 14.0, rect.top() + 2.0), Vec2::new(28.0, 2.5)),
-                CornerRadius::same(1),
-                widgets::TARGET_YELLOW,
-            );
-        }
-        p.text(Pos2::new(rect.center().x, rect.top() + 23.0), Align2::CENTER_CENTER, *time_str, FontId::monospace(15.5), time_color);
         p.text(
-            Pos2::new(rect.center().x, rect.bottom() - 14.0),
+            pos2(rect.center().x, rect.top() + 23.0),
+            Align2::CENTER_CENTER,
+            *time_str,
+            fonts::mono(15.5),
+            if active { widgets::text() } else { widgets::text_weak() },
+        );
+        p.text(
+            pos2(rect.center().x, rect.bottom() - 14.0),
             Align2::CENTER_CENTER,
             *caption,
-            FontId::proportional(10.5),
-            if active { widgets::TARGET_YELLOW } else { widgets::TEXT_WEAK },
+            fonts::medium(10.5),
+            if active { widgets::accent_cyan() } else { widgets::text_subtle() },
         );
 
         if response.clicked() {
@@ -177,79 +193,11 @@ fn render_duration_selector(ui: &mut egui::Ui, selected_secs: &mut u32) {
     }
 }
 
-fn render_hardcore_toggle(ui: &mut egui::Ui, enabled: &mut bool) {
-    let total_w = ui.available_width();
-    let row_h = 64.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.clicked() {
-        *enabled = !*enabled;
-    }
-
-    let p = ui.painter_at(rect);
-    let fill = if *enabled {
-        Color32::from_rgb(44, 24, 30)
-    } else if response.hovered() {
-        widgets::SURFACE_HOVER
-    } else {
-        widgets::SURFACE_2
-    };
-    let border = if *enabled { widgets::NEGATIVE.gamma_multiply(0.8) } else { widgets::BORDER };
-
-    p.rect_filled(rect, CornerRadius::same(10), fill);
-    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, border), StrokeKind::Inside);
-
-    let bar_color = if *enabled { widgets::NEGATIVE } else { widgets::TEXT_WEAK };
-    p.rect_filled(
-        Rect::from_min_size(rect.min + Vec2::new(10.0, 14.0), Vec2::new(3.0, row_h - 28.0)),
-        CornerRadius::same(2),
-        bar_color,
-    );
-
-    let text_x = rect.left() + 22.0;
-    let title_galley = ui.painter().layout_no_wrap("Hardcore Mode".to_string(), FontId::proportional(14.0), Color32::WHITE);
-    let title_w = title_galley.size().x;
-    p.galley(Pos2::new(text_x, rect.top() + 22.0 - title_galley.size().y * 0.5), title_galley, Color32::WHITE);
-
-    let tag_text = if *enabled { "DEAD OR ALIVE" } else { "OFF" };
-    let tag_color = if *enabled { widgets::NEGATIVE } else { widgets::TEXT_WEAK };
-    let tag_rect = Rect::from_min_size(
-        Pos2::new(text_x + title_w + 10.0, rect.top() + 12.0),
-        Vec2::new(if *enabled { 92.0 } else { 36.0 }, 18.0),
-    );
-    p.rect_filled(tag_rect, CornerRadius::same(4), tag_color.gamma_multiply(0.18));
-    p.rect_stroke(tag_rect, CornerRadius::same(4), Stroke::new(1.0, tag_color.gamma_multiply(0.5)), StrokeKind::Inside);
-    p.text(tag_rect.center(), Align2::CENTER_CENTER, tag_text, FontId::monospace(9.5), tag_color);
-
-    p.text(
-        Pos2::new(text_x, rect.bottom() - 17.0),
-        Align2::LEFT_CENTER,
-        "One missed shot immediately ends the round",
-        FontId::proportional(11.5),
-        widgets::TEXT_SUBTLE,
-    );
-
-    let switch_w = 46.0;
-    let switch_h = 24.0;
-    let switch_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - 16.0 - switch_w * 0.5, rect.center().y),
-        Vec2::new(switch_w, switch_h),
-    );
-    let track_fill = if *enabled { widgets::NEGATIVE } else { widgets::SURFACE_HOVER };
-    p.rect_filled(switch_rect, CornerRadius::same(12), track_fill);
-    p.rect_stroke(
-        switch_rect,
-        CornerRadius::same(12),
-        Stroke::new(1.0, if *enabled { widgets::NEGATIVE } else { widgets::BORDER }),
-        StrokeKind::Inside,
-    );
-    let knob_x = if *enabled { switch_rect.right() - 12.0 } else { switch_rect.left() + 12.0 };
-    p.circle_filled(Pos2::new(knob_x, switch_rect.center().y), 8.5, Color32::WHITE);
-}
-
 fn render_footer(ui: &mut egui::Ui, hardcore: bool, next_state: &mut NextState<AppState>) {
     ui.horizontal(|ui| {
-        if widgets::ghost_button(ui, "Back").clicked() {
+        if theme::pill_action(ui, Some(Icon::ChevronLeft), "Back", theme::ButtonTone::Secondary, 34.0)
+            .clicked()
+        {
             next_state.set(AppState::TaskSelect);
         }
 

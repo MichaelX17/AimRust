@@ -170,31 +170,69 @@ impl ArenaPalette {
     }
 }
 
-/// Spawns the complete 4-level SuperFlicks elevator tower arena.
-pub fn spawn_superflicks_arena(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let palette = ArenaPalette::create(materials);
+pub(super) type StaticPart = (Handle<Mesh>, Handle<StandardMaterial>, Transform);
 
-    // Moving central circular elevator platform (starts at Level 1)
-    chambers::spawn_elevator_platform(commands, meshes, &palette);
+/// Cached GPU handles for the entire 4-level SuperFlicks tower (deduplicated & bollard/cloud-batched).
+pub struct SuperFlicksArenaAssets {
+    static_parts: Vec<StaticPart>,
+    elevator_parts: Vec<StaticPart>,
+}
 
-    // Lower 3 cylindrical chambers + Level 1 catwalk ledges
-    chambers::spawn_level_1(commands, meshes, &palette);
-    chambers::spawn_clean_chamber(commands, meshes, &palette, LEVEL_Y[1], LEVEL_RADII[1]);
-    chambers::spawn_clean_chamber(commands, meshes, &palette, LEVEL_Y[2], LEVEL_RADII[2]);
+impl SuperFlicksArenaAssets {
+    pub fn create(
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Self {
+        let palette = ArenaPalette::create(materials);
+        let shared = chambers::SharedChamberMeshes::create(meshes);
+        let r_13_5 = chambers::RadiusChamberMeshes::create(meshes, LEVEL_RADII[0]);
+        let r_14_5 = chambers::RadiusChamberMeshes::create(meshes, LEVEL_RADII[2]);
 
-    // 3 connecting fluted vertical elevator shafts (1->2, 2->3, 3->4)
-    for &floor_y in &LEVEL_Y[..3] {
-        chambers::spawn_shaft(commands, meshes, &palette, floor_y + CHAMBER_HEIGHT);
+        let mut static_parts = Vec::with_capacity(64);
+        chambers::build_level_1(&mut static_parts, meshes, &palette, &shared, &r_13_5);
+        chambers::push_clean_chamber(&mut static_parts, &palette, &shared, &r_13_5, LEVEL_Y[1]);
+        chambers::push_clean_chamber(&mut static_parts, &palette, &shared, &r_14_5, LEVEL_Y[2]);
+        chambers::build_shafts(&mut static_parts, meshes, &palette, &LEVEL_Y[..3]);
+        atrium::build_level_4_atrium(&mut static_parts, meshes, materials, &palette);
+
+        let elevator_parts = chambers::build_elevator_parts(meshes, &palette);
+
+        Self {
+            static_parts,
+            elevator_parts,
+        }
+    }
+}
+
+/// Spawns the complete 4-level SuperFlicks elevator tower arena using cached GPU handles.
+pub fn spawn_superflicks_arena(commands: &mut Commands, assets: &SuperFlicksArenaAssets) {
+    let elevator = commands
+        .spawn((
+            Transform::from_xyz(0.0, LEVEL_Y[0], 0.0),
+            Visibility::default(),
+            SuperFlicksElevator,
+            ArenaEntity,
+        ))
+        .id();
+
+    for (mesh, mat, transform) in &assets.elevator_parts {
+        commands.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(mat.clone()),
+            *transform,
+            ChildOf(elevator),
+        ));
     }
 
-    // Level 4 sunlit octagonal atrium + bollards + skylight oculus + sky & clouds
-    atrium::spawn_level_4_atrium(commands, meshes, materials, &palette);
+    for (mesh, mat, transform) in &assets.static_parts {
+        commands.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(mat.clone()),
+            *transform,
+            ArenaEntity,
+        ));
+    }
 
-    // Tower-wide lighting
     spawn_lighting(commands);
 }
 

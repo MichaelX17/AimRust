@@ -5,18 +5,18 @@ use bevy::prelude::*;
 
 use crate::core::hit::{Target, TargetShape};
 use crate::core::hit_zone::{HitZone, ReactionTimer, TargetHitbox};
-use crate::core::task_api::{ScoringMode, TaskInfo};
-use crate::props::targets::TargetMaterial;
-
-#[allow(unused_imports)]
-pub use crate::props::targets::spawn_humanoid_target;
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo};
+use crate::props::targets::{TargetMaterial, TargetMeshes};
 
 pub const INFO: TaskInfo = TaskInfo {
     id: "template",
     name: "Template",
     description: "Copy of the task module template.",
     scoring: ScoringMode::Click,
+    arena: ArenaKind::Default,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 pub fn plugin() -> impl Plugin {
@@ -43,7 +43,7 @@ impl Plugin for TemplatePlugin {
 #[allow(dead_code)]
 pub fn spawn_reaction_target(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     pos: Vec3,
 ) -> Entity {
@@ -61,9 +61,9 @@ pub fn spawn_reaction_target(
 
     // Body entity
     commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(body_radius))),
+        Mesh3d(target_meshes.unit_sphere.clone()),
         MeshMaterial3d(material.0.clone()),
-        Transform::IDENTITY,
+        Transform::from_scale(Vec3::splat(body_radius)),
         ChildOf(parent),
         Target {
             shape: TargetShape::Sphere { radius: body_radius },
@@ -76,9 +76,9 @@ pub fn spawn_reaction_target(
 
     // Head entity
     commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(head_radius))),
+        Mesh3d(target_meshes.unit_sphere.clone()),
         MeshMaterial3d(material.0.clone()),
-        Transform::from_translation(head_offset),
+        Transform::from_translation(head_offset).with_scale(Vec3::splat(head_radius)),
         ChildOf(parent),
         Target {
             shape: TargetShape::Sphere { radius: head_radius },

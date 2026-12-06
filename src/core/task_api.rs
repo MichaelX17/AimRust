@@ -1,4 +1,5 @@
-//! Task-facing API. Items are consumed by task modules and later core tasks.
+//! Task-facing API. Declares task metadata, scoring contract, and arena selection
+//! so core systems never hardcode task ID strings.
 #![allow(dead_code)]
 
 use bevy::prelude::*;
@@ -24,23 +25,40 @@ pub enum ScoringMode {
     Tracking,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArenaKind {
+    Default,
+    Cylinder,
+    SuperFlicks,
+    TenZCorridor,
+    Room,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TaskInfo {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
     pub scoring: ScoringMode,
+    pub arena: ArenaKind,
     pub is_sniper_mode: bool,
+    /// When `true`, the task updates `RoundScore` directly and `core::score::click_scoring` skips it.
+    pub custom_scoring: bool,
+    /// When `true`, `core::hit::consume_shots` automatically scores and despawns `TargetHitbox` entities.
+    pub auto_despawn_hitboxes: bool,
+}
+
+/// Looks up the active task's metadata in [`TaskRegistry`].
+pub fn current_task_info<'a>(
+    registry: &'a TaskRegistry,
+    selected: &SelectedTask,
+) -> Option<&'a TaskInfo> {
+    registry.0.iter().find(|task| task.id == selected.0)
 }
 
 /// Helper to check if the active task has sniper mode enabled.
 pub fn is_current_task_sniper(registry: &TaskRegistry, selected: &SelectedTask) -> bool {
-    registry
-        .0
-        .iter()
-        .find(|task| task.id == selected.0)
-        .map(|task| task.is_sniper_mode)
-        .unwrap_or(false)
+    current_task_info(registry, selected).is_some_and(|task| task.is_sniper_mode)
 }
 
 /// All registered tasks, filled by `TasksPlugin`.
@@ -52,7 +70,9 @@ pub struct TaskRegistry(pub Vec<TaskInfo>);
 pub struct SelectedTask(pub &'static str);
 
 /// Run condition: `AppState::Playing` and the given task is selected.
-pub fn task_playing(id: &'static str) -> impl FnMut(Res<State<AppState>>, Res<SelectedTask>) -> bool + Clone {
+pub fn task_playing(
+    id: &'static str,
+) -> impl FnMut(Res<State<AppState>>, Res<SelectedTask>) -> bool + Clone {
     move |state: Res<State<AppState>>, selected: Res<SelectedTask>| {
         *state.get() == AppState::Playing && selected.0 == id
     }

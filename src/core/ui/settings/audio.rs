@@ -1,25 +1,7 @@
 use bevy_egui::egui;
 
 use crate::core::config::Settings;
-use super::components::{self, SettingsCategory};
-
-pub fn render_audio_card(
-    ui: &mut egui::Ui,
-    width: f32,
-    height: f32,
-    settings: &mut Settings,
-) {
-    components::settings_card(
-        ui,
-        width,
-        height,
-        SettingsCategory::Audio,
-        "AUDIO",
-        |ui| {
-            audio_controls(ui, settings);
-        },
-    );
-}
+use super::components;
 
 pub fn audio_controls(ui: &mut egui::Ui, settings: &mut Settings) {
     components::toggle_row(ui, "Hit & Miss sounds", &mut settings.audio.enabled);

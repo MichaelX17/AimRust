@@ -1,28 +1,97 @@
-//! Target prop builders. Consumed by task modules from Task_10.
+//! Target prop builders using shared cached mesh & material handles for zero mid-round GPU churn.
 #![allow(dead_code)]
 
-use bevy::gltf::GltfAssetLabel;
+use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 
-use crate::core::config::{ColorsCfg, Settings};
+use crate::core::config::{ColorsCfg, Settings, TargetCfg, TargetTexture};
 use crate::core::hit::{Target, TargetShape};
 use crate::core::hit_zone::{HitZone, ReactionTimer, TargetHitbox};
+pub use super::target_glow::{
+    TargetDecorShape, TargetGlowMaterials, TargetGlowShell, TargetStrokeMaterial,
+    TargetStrokeShell,
+};
+use super::target_glow::{
+    create_glow_materials, create_stroke_material, sync_glow_materials, sync_stroke_material,
+};
 
-/// Shared material for all targets.
+const CAPSULE_BODY_RADIUS: f32 = 0.28;
+const CAPSULE_BODY_CYL_LENGTH: f32 = 0.78;
+const CAPSULE_BODY_HALF_HEIGHT: f32 = CAPSULE_BODY_CYL_LENGTH * 0.5 + CAPSULE_BODY_RADIUS; // 0.67m
+const CAPSULE_HEAD_RADIUS: f32 = 0.16;
+const CAPSULE_HEAD_GAP: f32 = 0.03;
+pub const CAPSULE_HEAD_Y: f32 =
+    CAPSULE_BODY_HALF_HEIGHT * 2.0 + CAPSULE_HEAD_GAP + CAPSULE_HEAD_RADIUS;
+
+/// Shared material for all targets across every task (color, texture finish, opacity).
 #[derive(Resource)]
 pub struct TargetMaterial(pub Handle<StandardMaterial>);
 
-fn target_surface(rgb: [u8; 3]) -> StandardMaterial {
-    StandardMaterial {
-        base_color: Color::srgb_u8(rgb[0], rgb[1], rgb[2]),
-        perceptual_roughness: 0.8,
-        metallic: 0.0,
-        ..default()
+/// Pre-allocated unit & primitive mesh handles shared across all target & particle spawns.
+#[derive(Resource)]
+pub struct TargetMeshes {
+    pub unit_sphere: Handle<Mesh>,
+    pub unit_cuboid: Handle<Mesh>,
+    pub capsule_body: Handle<Mesh>,
+    pub particle_sphere: Handle<Mesh>,
+}
+
+fn render_only(mut mesh: Mesh) -> Mesh {
+    mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    mesh
+}
+
+fn build_target_material(rgb: [u8; 3], cfg: &TargetCfg) -> StandardMaterial {
+    let opacity = cfg.opacity.clamp(0.10, 1.0);
+    let alpha_u8 = (opacity * 255.0).round().clamp(1.0, 255.0) as u8;
+    let base_color = Color::srgba_u8(rgb[0], rgb[1], rgb[2], alpha_u8);
+    let alpha_mode = if opacity >= 0.995 {
+        AlphaMode::Opaque
+    } else {
+        AlphaMode::Blend
+    };
+
+    match cfg.texture {
+        TargetTexture::Matte => StandardMaterial {
+            base_color,
+            perceptual_roughness: 0.88,
+            metallic: 0.0,
+            reflectance: 0.18,
+            clearcoat: 0.0,
+            clearcoat_perceptual_roughness: 0.5,
+            alpha_mode,
+            ..default()
+        },
+        TargetTexture::Glassy => StandardMaterial {
+            base_color,
+            perceptual_roughness: 0.08,
+            metallic: 0.12,
+            reflectance: 0.78,
+            clearcoat: 0.85,
+            clearcoat_perceptual_roughness: 0.06,
+            alpha_mode,
+            ..default()
+        },
     }
 }
 
-/// Creates the shared target material, corrected on the next update if the
-/// settings resource is not available yet.
+/// Allocates shared target & particle mesh handles once at startup (GPU-only after upload).
+pub fn create_target_meshes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+    commands.insert_resource(TargetMeshes {
+        unit_sphere: meshes.add(render_only(Sphere::new(1.0).mesh().uv(24, 14))),
+        unit_cuboid: meshes.add(render_only(Mesh::from(Cuboid::new(1.0, 1.0, 1.0)))),
+        capsule_body: meshes.add(render_only(
+            Capsule3d::new(CAPSULE_BODY_RADIUS, CAPSULE_BODY_CYL_LENGTH)
+                .mesh()
+                .longitudes(20)
+                .latitudes(10)
+                .build(),
+        )),
+        particle_sphere: meshes.add(render_only(Sphere::new(1.0).mesh().uv(8, 5))),
+    });
+}
+
+/// Creates the shared target & outer-glow materials, synced whenever settings change.
 pub fn create_target_material(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -30,33 +99,91 @@ pub fn create_target_material(
 ) {
     let rgb = settings
         .as_ref()
-        .map(|settings| settings.colors.target)
+        .map(|s| s.colors.target)
         .unwrap_or(ColorsCfg::default().target);
-    commands.insert_resource(TargetMaterial(materials.add(target_surface(rgb))));
+    let cfg = settings
+        .as_ref()
+        .map(|s| s.target)
+        .unwrap_or_default();
+
+    commands.insert_resource(TargetMaterial(
+        materials.add(build_target_material(rgb, &cfg)),
+    ));
+    commands.insert_resource(create_stroke_material(
+        &mut materials,
+        cfg.stroke_color,
+        cfg.opacity,
+    ));
+    commands.insert_resource(create_glow_materials(&mut materials, cfg.glow_color));
 }
 
-/// Recolors the shared target material when the target color changes.
+/// Syncs shared target, stroke, and outer-glow materials & visibility whenever target settings change.
+#[allow(clippy::too_many_arguments)]
 pub fn update_target_material(
     settings: Res<Settings>,
     target_material: Option<Res<TargetMaterial>>,
+    stroke_material: Option<Res<TargetStrokeMaterial>>,
+    glow_materials: Option<Res<TargetGlowMaterials>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut stroke_shells: Query<&mut Visibility, (With<TargetStrokeShell>, Without<TargetGlowShell>)>,
+    mut glow_shells: Query<&mut Visibility, (With<TargetGlowShell>, Without<TargetStrokeShell>)>,
+    mut last_state: Local<Option<([u8; 3], TargetCfg)>>,
 ) {
-    if !settings.is_changed() {
+    let current = (settings.colors.target, settings.target);
+    if !settings.is_changed() || *last_state == Some(current) {
         return;
     }
-    let Some(target_material) = target_material else {
-        return;
-    };
-    let [r, g, b] = settings.colors.target;
-    if let Some(mut material) = materials.get_mut(&target_material.0) {
-        material.base_color = Color::srgb_u8(r, g, b);
+    let prev = *last_state;
+    *last_state = Some(current);
+
+    let (rgb, cfg) = current;
+    if let Some(target_material) = target_material
+        && let Some(mut material) = materials.get_mut(&target_material.0)
+    {
+        *material = build_target_material(rgb, &cfg);
+    }
+
+    if let Some(stroke) = stroke_material
+        && prev.is_none_or(|(_, old)| {
+            old.stroke_color != cfg.stroke_color || (old.opacity - cfg.opacity).abs() > 1e-3
+        })
+    {
+        sync_stroke_material(&mut materials, &stroke, cfg.stroke_color, cfg.opacity);
+    }
+
+    if prev.is_none_or(|(_, old)| old.stroke != cfg.stroke) {
+        let vis = if cfg.stroke {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        for mut shell_vis in &mut stroke_shells {
+            *shell_vis = vis;
+        }
+    }
+
+    if let Some(glow) = glow_materials
+        && prev.is_none_or(|(_, old)| old.glow_color != cfg.glow_color)
+    {
+        sync_glow_materials(&mut materials, &glow, cfg.glow_color);
+    }
+
+    if prev.is_none_or(|(_, old)| old.outer_glow != cfg.outer_glow) {
+        let vis = if cfg.outer_glow {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        for mut shell_vis in &mut glow_shells {
+            *shell_vis = vis;
+        }
     }
 }
 
-/// Spawns a spherical target and returns its entity.
+/// Spawns a spherical target reusing the shared unit-sphere mesh handle.
 pub fn spawn_sphere(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     pos: Vec3,
     radius: f32,
@@ -64,9 +191,9 @@ pub fn spawn_sphere(
 ) -> Entity {
     commands
         .spawn((
-            Mesh3d(meshes.add(Sphere::new(radius))),
+            Mesh3d(target_meshes.unit_sphere.clone()),
             MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
+            Transform::from_translation(pos).with_scale(Vec3::splat(radius)),
             Target {
                 shape: TargetShape::Sphere { radius },
                 lifetime,
@@ -75,10 +202,10 @@ pub fn spawn_sphere(
         .id()
 }
 
-/// Spawns an axis-aligned box target and returns its entity.
+/// Spawns an axis-aligned box target reusing the shared unit-cuboid mesh handle.
 pub fn spawn_box(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     pos: Vec3,
     half_extents: Vec3,
@@ -86,13 +213,9 @@ pub fn spawn_box(
 ) -> Entity {
     commands
         .spawn((
-            Mesh3d(meshes.add(Cuboid::new(
-                half_extents.x * 2.0,
-                half_extents.y * 2.0,
-                half_extents.z * 2.0,
-            ))),
+            Mesh3d(target_meshes.unit_cuboid.clone()),
             MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
+            Transform::from_translation(pos).with_scale(half_extents * 2.0),
             Target {
                 shape: TargetShape::Box { half_extents },
                 lifetime,
@@ -101,74 +224,34 @@ pub fn spawn_box(
         .id()
 }
 
-/// Spawns a humanoid target with realistic 3D glTF model, head sphere hitbox, and torso box hitbox.
-pub fn spawn_humanoid_target(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    pos: Vec3,
-) -> Entity {
-    let parent = commands
-        .spawn((
-            Transform::from_translation(pos),
-            Visibility::default(),
-            ReactionTimer::new(),
-        ))
-        .id();
-
-    // 3D Humanoid visual model scaled to ~1.75m tall and facing +Z towards player
-    commands.spawn((
-        WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/human_target.glb"))),
-        Transform::from_scale(Vec3::splat(1.15))
-            .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
-        ChildOf(parent),
-    ));
-
-    // Head collider (Sphere at ~1.55m height, radius 0.14m)
-    commands.spawn((
-        Transform::from_translation(Vec3::new(0.0, 1.55, 0.0)),
-        Target {
-            shape: TargetShape::Sphere { radius: 0.14 },
-            lifetime: None,
-        },
-        TargetHitbox {
-            zone: HitZone::Head,
-        },
-        ChildOf(parent),
-    ));
-
-    // Torso collider (Box at ~0.85m height)
-    commands.spawn((
-        Transform::from_translation(Vec3::new(0.0, 0.85, 0.0)),
-        Target {
-            shape: TargetShape::Box {
-                half_extents: Vec3::new(0.20, 0.40, 0.16),
-            },
-            lifetime: None,
-        },
-        TargetHitbox {
-            zone: HitZone::Body,
-        },
-        ChildOf(parent),
-    ));
-
-    parent
-}
-
-/// Spawns a capsule-bot target (vertical capsule body + sphere head) with head sphere
-/// and body box hitboxes.
+/// Spawns a capsule-bot target (vertical capsule body + sphere head) reusing shared mesh handles.
 pub fn spawn_capsule_target(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: Handle<StandardMaterial>,
     pos: Vec3,
 ) -> Entity {
-    const BODY_RADIUS: f32 = 0.28;
-    const BODY_CYL_LENGTH: f32 = 0.78;
-    const BODY_HALF_HEIGHT: f32 = BODY_CYL_LENGTH * 0.5 + BODY_RADIUS; // 0.67m (total 1.34m)
-    const HEAD_RADIUS: f32 = 0.16;
-    const HEAD_GAP: f32 = 0.03;
-    const HEAD_Y: f32 = BODY_HALF_HEIGHT * 2.0 + HEAD_GAP + HEAD_RADIUS; // 1.53m (top at 1.69m)
+    spawn_capsule_bot(commands, target_meshes, material, pos, true)
+}
 
+/// Spawns the same capsule-bot target with only the head registered as a hittable [`Target`];
+/// the body renders identically (with stroke/glow) so body shots count as misses.
+pub fn spawn_headshot_capsule_target(
+    commands: &mut Commands,
+    target_meshes: &TargetMeshes,
+    material: Handle<StandardMaterial>,
+    pos: Vec3,
+) -> Entity {
+    spawn_capsule_bot(commands, target_meshes, material, pos, false)
+}
+
+fn spawn_capsule_bot(
+    commands: &mut Commands,
+    target_meshes: &TargetMeshes,
+    material: Handle<StandardMaterial>,
+    pos: Vec3,
+    body_is_hitbox: bool,
+) -> Entity {
     let parent = commands
         .spawn((
             Transform::from_translation(pos),
@@ -177,14 +260,14 @@ pub fn spawn_capsule_target(
         ))
         .id();
 
-    // Head sphere (visual + head hitbox)
     commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(HEAD_RADIUS))),
+        Mesh3d(target_meshes.unit_sphere.clone()),
         MeshMaterial3d(material.clone()),
-        Transform::from_translation(Vec3::new(0.0, HEAD_Y, 0.0)),
+        Transform::from_translation(Vec3::new(0.0, CAPSULE_HEAD_Y, 0.0))
+            .with_scale(Vec3::splat(CAPSULE_HEAD_RADIUS)),
         Target {
             shape: TargetShape::Sphere {
-                radius: HEAD_RADIUS,
+                radius: CAPSULE_HEAD_RADIUS,
             },
             lifetime: None,
         },
@@ -194,22 +277,32 @@ pub fn spawn_capsule_target(
         ChildOf(parent),
     ));
 
-    // Capsule body (visual + body hitbox)
-    commands.spawn((
-        Mesh3d(meshes.add(Capsule3d::new(BODY_RADIUS, BODY_CYL_LENGTH))),
+    let body_shape = TargetShape::Box {
+        half_extents: Vec3::new(
+            CAPSULE_BODY_RADIUS,
+            CAPSULE_BODY_HALF_HEIGHT,
+            CAPSULE_BODY_RADIUS,
+        ),
+    };
+    let mut body = commands.spawn((
+        Mesh3d(target_meshes.capsule_body.clone()),
         MeshMaterial3d(material),
-        Transform::from_translation(Vec3::new(0.0, BODY_HALF_HEIGHT, 0.0)),
-        Target {
-            shape: TargetShape::Box {
-                half_extents: Vec3::new(BODY_RADIUS, BODY_HALF_HEIGHT, BODY_RADIUS),
-            },
-            lifetime: None,
-        },
-        TargetHitbox {
-            zone: HitZone::Body,
-        },
+        Transform::from_translation(Vec3::new(0.0, CAPSULE_BODY_HALF_HEIGHT, 0.0)),
         ChildOf(parent),
     ));
+    if body_is_hitbox {
+        body.insert((
+            Target {
+                shape: body_shape,
+                lifetime: None,
+            },
+            TargetHitbox {
+                zone: HitZone::Body,
+            },
+        ));
+    } else {
+        body.insert(TargetDecorShape(body_shape));
+    }
 
     parent
 }

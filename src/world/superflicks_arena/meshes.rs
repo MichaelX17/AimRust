@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
+use bevy::render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 
 /// Flat circular ring (annulus) lying in the XZ plane at Y = 0.
 pub fn build_annulus_mesh(inner_r: f32, outer_r: f32, segments: u32, face_up: bool) -> Mesh {
@@ -55,13 +55,13 @@ pub fn build_curved_ledge_mesh(
     end_angle: f32,
     segments: u32,
 ) -> Mesh {
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    let mut indices = Vec::new();
-
     let span = end_angle - start_angle;
     let is_closed = span.abs() >= TAU - 0.01;
+    let quad_count = (segments * 4 + if is_closed { 0 } else { 2 }) as usize;
+    let mut positions = Vec::with_capacity(quad_count * 4);
+    let mut normals = Vec::with_capacity(quad_count * 4);
+    let mut uvs = Vec::with_capacity(quad_count * 4);
+    let mut indices = Vec::with_capacity(quad_count * 6);
 
     // Helper to append a single quad with a uniform normal.
     let mut push_quad = |p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], p3: [f32; 3], n: [f32; 3]| {
@@ -136,10 +136,10 @@ pub fn build_fluted_shaft_mesh(
     segments: u32,
     flute_depth: f32,
 ) -> Mesh {
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    let mut indices = Vec::new();
+    let mut positions = Vec::with_capacity((segments * 4) as usize);
+    let mut normals = Vec::with_capacity((segments * 4) as usize);
+    let mut uvs = Vec::with_capacity((segments * 4) as usize);
+    let mut indices = Vec::with_capacity((segments * 6) as usize);
 
     let radius_at = |angle: f32| -> f32 {
         // 8 architectural bays; narrow fluted pilaster strips at the edges of each bay
@@ -220,34 +220,87 @@ pub fn build_polygonal_annulus_mesh(
 
     let ny = if face_up { 1.0 } else { -1.0 };
 
-    for side in 0..outer_sides {
+    for step in 0..=total {
+        let side = (step / subdiv_per_side).min(outer_sides - 1);
+        let sub = step - side * subdiv_per_side;
         let a_start = side as f32 / outer_sides as f32 * TAU;
         let a_end = (side + 1) as f32 / outer_sides as f32 * TAU;
+        let t = sub as f32 / subdiv_per_side as f32;
+        let ang = a_start + t * (a_end - a_start);
+        let (sa, ca) = ang.sin_cos();
+
         let c0 = Vec2::new(outer_r * a_start.sin(), -outer_r * a_start.cos());
         let c1 = Vec2::new(outer_r * a_end.sin(), -outer_r * a_end.cos());
+        let out = c0.lerp(c1, t);
+        let u = step as f32 / total as f32;
 
-        for sub in 0..subdiv_per_side {
-            let t0 = sub as f32 / subdiv_per_side as f32;
-            let t1 = (sub + 1) as f32 / subdiv_per_side as f32;
-            let ang0 = a_start + t0 * (a_end - a_start);
-            let ang1 = a_start + t1 * (a_end - a_start);
+        positions.push([inner_r * sa, 0.0, -inner_r * ca]);
+        normals.push([0.0, ny, 0.0]);
+        uvs.push([u, 0.0]);
 
-            let in0 = [inner_r * ang0.sin(), 0.0, -inner_r * ang0.cos()];
-            let in1 = [inner_r * ang1.sin(), 0.0, -inner_r * ang1.cos()];
-            let o0 = c0.lerp(c1, t0);
-            let o1 = c0.lerp(c1, t1);
-            let out0 = [o0.x, 0.0, o0.y];
-            let out1 = [o1.x, 0.0, o1.y];
+        positions.push([out.x, 0.0, out.y]);
+        normals.push([0.0, ny, 0.0]);
+        uvs.push([u, 1.0]);
+    }
 
-            let base = positions.len() as u32;
-            positions.extend_from_slice(&[in0, in1, out1, out0]);
-            normals.extend_from_slice(&[[0.0, ny, 0.0]; 4]);
-            uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-            if face_up {
-                indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-            } else {
-                indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+    for i in 0..total {
+        let in0 = i * 2;
+        let out0 = in0 + 1;
+        let in1 = in0 + 2;
+        let out1 = in0 + 3;
+        if face_up {
+            indices.extend_from_slice(&[in0, in1, out0, in1, out1, out0]);
+        } else {
+            indices.extend_from_slice(&[in0, out0, in1, in1, out0, out1]);
+        }
+    }
+
+    build_mesh(positions, normals, uvs, indices)
+}
+
+/// Merges multiple meshes baked by static `Transform`s into a single GPU-only `Mesh`.
+pub fn merge_transformed_meshes(parts: &[(&Mesh, Transform)]) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    for &(src, transform) in parts {
+        let Some(VertexAttributeValues::Float32x3(src_pos)) =
+            src.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+        let base = positions.len() as u32;
+        for &p in src_pos {
+            positions.push(transform.transform_point(Vec3::from_array(p)).to_array());
+        }
+        if let Some(VertexAttributeValues::Float32x3(src_n)) =
+            src.attribute(Mesh::ATTRIBUTE_NORMAL)
+        {
+            let inv_scale = Vec3::new(
+                if transform.scale.x.abs() > 1e-6 { 1.0 / transform.scale.x } else { 1.0 },
+                if transform.scale.y.abs() > 1e-6 { 1.0 / transform.scale.y } else { 1.0 },
+                if transform.scale.z.abs() > 1e-6 { 1.0 / transform.scale.z } else { 1.0 },
+            );
+            for &n in src_n {
+                let tn = (transform.rotation * (Vec3::from_array(n) * inv_scale)).normalize_or_zero();
+                normals.push(tn.to_array());
             }
+        } else {
+            normals.resize(positions.len(), [0.0, 1.0, 0.0]);
+        }
+        if let Some(VertexAttributeValues::Float32x2(src_uv)) =
+            src.attribute(Mesh::ATTRIBUTE_UV_0)
+        {
+            uvs.extend_from_slice(src_uv);
+        } else {
+            uvs.resize(positions.len(), [0.0, 0.0]);
+        }
+        match src.indices() {
+            Some(Indices::U32(idx)) => indices.extend(idx.iter().map(|&i| base + i)),
+            Some(Indices::U16(idx)) => indices.extend(idx.iter().map(|&i| base + i as u32)),
+            None => indices.extend(base..base + src_pos.len() as u32),
         }
     }
 
@@ -260,7 +313,7 @@ fn build_mesh(
     uvs: Vec<[f32; 2]>,
     indices: Vec<u32>,
 ) -> Mesh {
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);

@@ -4,19 +4,23 @@
 use bevy::prelude::*;
 
 use crate::core::camera::PlayerCamera;
-use crate::core::hit::TargetHit;
-use crate::core::hit_zone::ReactionTimer;
+use crate::core::hit::{GameplaySet, TargetHit};
 use crate::core::input::PlayerLook;
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, TaskInfo, task_playing, task_selected};
-use crate::props::targets::{TargetMaterial, spawn_sphere};
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo, task_playing, task_selected};
+use crate::props::environment::{BackboardAssets, spawn_backboard_wall};
+use crate::props::particles::spawn_pop_burst;
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 
 pub const INFO: TaskInfo = TaskInfo {
     id: "sixshot",
     name: "Sixshot",
     description: "Six targets; hit one, another appears",
     scoring: ScoringMode::Click,
+    arena: ArenaKind::Default,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 const TARGET_COUNT: usize = 6;
@@ -28,7 +32,6 @@ const Y_RANGE: f32 = 3.0;
 const MIN_DISTANCE: f32 = 1.0;
 const MAX_ATTEMPTS: usize = 200;
 
-// Backboard wall geometry on the Default arena
 const WALL_WIDTH: f32 = 14.0;
 const WALL_HEIGHT: f32 = 6.5;
 const WALL_DEPTH: f32 = 0.3;
@@ -38,10 +41,7 @@ const WALL_Z: f32 = -15.6;
 struct SixshotEntity;
 
 #[derive(Component)]
-struct SixshotPopParticle {
-    velocity: Vec3,
-    timer: Timer,
-}
+struct SixshotTarget;
 
 #[derive(Resource)]
 struct SixshotRng(u64);
@@ -86,10 +86,18 @@ impl Plugin for SixshotPlugin {
             )
             .add_systems(
                 Update,
-                (respawn_on_hit, update_pop_particles).run_if(task_playing(INFO.id)),
+                respawn_on_hit
+                    .in_set(GameplaySet::Scoring)
+                    .run_if(task_playing(INFO.id)),
             )
-            .add_systems(OnEnter(AppState::Results), cleanup)
-            .add_systems(OnEnter(AppState::Menu), cleanup);
+            .add_systems(
+                OnEnter(AppState::Results),
+                cleanup.run_if(task_selected(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Menu),
+                cleanup.run_if(task_selected(INFO.id)),
+            );
     }
 }
 
@@ -101,23 +109,28 @@ fn sample_position(rng: &mut SixshotRng) -> Vec3 {
     )
 }
 
-/// Samples a position at least [`MIN_DISTANCE`] away from every occupied point.
-/// Falls back to the best sampled candidate if no perfect one is found.
 fn random_valid_position(rng: &mut SixshotRng, occupied: &[Vec3]) -> Vec3 {
-    let mut fallback = sample_position(rng);
-    let mut fallback_min = f32::MIN;
+    const MIN_DIST_SQ: f32 = MIN_DISTANCE * MIN_DISTANCE;
+    let mut fallback = Vec3::ZERO;
+    let mut fallback_min_sq = -1.0f32;
 
     for _ in 0..MAX_ATTEMPTS {
         let candidate = sample_position(rng);
-        let min_distance = occupied
-            .iter()
-            .map(|point| candidate.distance(*point))
-            .fold(f32::INFINITY, f32::min);
-        if min_distance >= MIN_DISTANCE {
+        let mut min_dist_sq = f32::INFINITY;
+        for &point in occupied {
+            let d2 = candidate.distance_squared(point);
+            if d2 < min_dist_sq {
+                min_dist_sq = d2;
+                if min_dist_sq <= fallback_min_sq {
+                    break;
+                }
+            }
+        }
+        if min_dist_sq >= MIN_DIST_SQ {
             return candidate;
         }
-        if min_distance > fallback_min {
-            fallback_min = min_distance;
+        if min_dist_sq > fallback_min_sq {
+            fallback_min_sq = min_dist_sq;
             fallback = candidate;
         }
     }
@@ -126,150 +139,100 @@ fn random_valid_position(rng: &mut SixshotRng, occupied: &[Vec3]) -> Vec3 {
 
 fn spawn_target(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     position: Vec3,
 ) {
-    let entity = spawn_sphere(commands, meshes, material, position, RADIUS, None);
-    commands
-        .entity(entity)
-        .insert((SixshotEntity, ReactionTimer::new()));
+    let entity = spawn_sphere(commands, target_meshes, material, position, RADIUS, None);
+    commands.entity(entity).insert((SixshotEntity, SixshotTarget));
 }
 
-fn spawn_backboard_wall(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let backboard_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(0xD6, 0xD9, 0xDE),
-        perceptual_roughness: 0.92,
-        metallic: 0.01,
-        reflectance: 0.2,
-        ..default()
-    });
-
-    let shadow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(0x0a, 0x0c, 0x0f, 0x99),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 1.0,
-        metallic: 0.0,
-        ..default()
-    });
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH, WALL_HEIGHT, WALL_DEPTH))),
-        MeshMaterial3d(backboard_mat),
-        Transform::from_xyz(0.0, WALL_HEIGHT * 0.5, WALL_Z),
-        SixshotEntity,
-    ));
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH + 0.4, 0.002, 0.4))),
-        MeshMaterial3d(shadow_mat),
-        Transform::from_xyz(0.0, 0.0018, WALL_Z),
-        SixshotEntity,
-    ));
-}
-
-fn spawn_pop_particles(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    material: &TargetMaterial,
-    pos: Vec3,
-    rng: &mut SixshotRng,
-) {
-    let particle_mesh = meshes.add(Sphere::new(0.025));
-    for _ in 0..6 {
-        let vx = rng.gen_range(-1.8, 1.8);
-        let vy = rng.gen_range(-1.0, 2.0);
-        let vz = rng.gen_range(0.2, 1.8);
-
-        commands.spawn((
-            Mesh3d(particle_mesh.clone()),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
-            SixshotPopParticle {
-                velocity: Vec3::new(vx, vy, vz),
-                timer: Timer::from_seconds(0.14, TimerMode::Once),
-            },
-            SixshotEntity,
-        ));
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    backboard: Res<BackboardAssets>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<SixshotRng>,
     mut look: ResMut<PlayerLook>,
     mut cameras: Query<&mut Transform, With<PlayerCamera>>,
+    existing: Query<Entity, With<SixshotEntity>>,
 ) {
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
     *look = PlayerLook::default();
     if let Ok(mut cam_t) = cameras.single_mut() {
         cam_t.translation = Vec3::new(0.0, 1.7, 0.0);
         cam_t.rotation = Quat::IDENTITY;
     }
 
-    spawn_backboard_wall(&mut commands, &mut meshes, &mut materials);
+    let (wall, shadow) = spawn_backboard_wall(
+        &mut commands,
+        &backboard,
+        WALL_WIDTH,
+        WALL_HEIGHT,
+        WALL_DEPTH,
+        WALL_Z,
+    );
+    commands.entity(wall).insert(SixshotEntity);
+    commands.entity(shadow).insert(SixshotEntity);
 
-    let mut occupied: Vec<Vec3> = Vec::with_capacity(TARGET_COUNT);
-    for _ in 0..TARGET_COUNT {
-        let position = random_valid_position(&mut rng, &occupied);
-        occupied.push(position);
-        spawn_target(&mut commands, &mut meshes, &material, position);
+    let mut occupied = [Vec3::ZERO; TARGET_COUNT];
+    for i in 0..TARGET_COUNT {
+        let position = random_valid_position(&mut rng, &occupied[..i]);
+        occupied[i] = position;
+        spawn_target(&mut commands, &target_meshes, &material, position);
     }
 }
 
 fn respawn_on_hit(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<SixshotRng>,
     mut hits: MessageReader<TargetHit>,
-    targets: Query<(Entity, &Transform), With<SixshotEntity>>,
+    mut targets: Query<(Entity, &mut Transform), With<SixshotTarget>>,
 ) {
     for hit in hits.read() {
-        let Some((_, vacated_transform)) = targets.iter().find(|(entity, _)| *entity == hit.entity)
-        else {
+        let Ok((_, vacated_transform)) = targets.get(hit.entity) else {
             continue;
         };
         let vacated = vacated_transform.translation;
 
-        spawn_pop_particles(&mut commands, &mut meshes, &material, vacated, &mut rng);
+        let velocities = std::array::from_fn::<_, 6, _>(|_| {
+            Vec3::new(
+                rng.gen_range(-1.8, 1.8),
+                rng.gen_range(-1.0, 2.0),
+                rng.gen_range(0.2, 1.8),
+            )
+        });
+        spawn_pop_burst(
+            &mut commands,
+            &target_meshes,
+            &material.0,
+            vacated,
+            0.025,
+            0.14,
+            velocities,
+        );
 
-        // Keep distance from the remaining targets and from the just-vacated
-        // spot: a target never respawns where it was hit.
-        let mut occupied: Vec<Vec3> = targets
-            .iter()
-            .filter(|(entity, _)| *entity != hit.entity)
-            .map(|(_, transform)| transform.translation)
-            .collect();
-        occupied.push(vacated);
+        let mut occupied = [Vec3::ZERO; TARGET_COUNT + 1];
+        let mut count = 0;
+        for (entity, transform) in &targets {
+            if entity != hit.entity && count < TARGET_COUNT {
+                occupied[count] = transform.translation;
+                count += 1;
+            }
+        }
+        occupied[count] = vacated;
+        count += 1;
 
-        let position = random_valid_position(&mut rng, &occupied);
+        let position = random_valid_position(&mut rng, &occupied[..count]);
 
-        commands.entity(hit.entity).despawn();
-        spawn_target(&mut commands, &mut meshes, &material, position);
-    }
-}
-
-fn update_pop_particles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut particles: Query<(Entity, &mut Transform, &mut SixshotPopParticle)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut transform, mut particle) in &mut particles {
-        particle.timer.tick(time.delta());
-        if particle.timer.is_finished() {
-            commands.entity(entity).despawn();
-        } else {
-            transform.translation += particle.velocity * dt;
-            let frac = 1.0 - particle.timer.fraction();
-            transform.scale = Vec3::splat(frac);
+        if let Ok((_, mut transform)) = targets.get_mut(hit.entity) {
+            transform.translation = position;
         }
     }
 }

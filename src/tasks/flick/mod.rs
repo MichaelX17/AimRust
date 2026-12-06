@@ -6,12 +6,14 @@ pub mod types;
 use bevy::prelude::*;
 
 use crate::core::camera::PlayerCamera;
-use crate::core::hit::{TargetExpired, TargetHit};
+use crate::core::hit::{GameplaySet, TargetExpired, TargetHit};
 use crate::core::hit_zone::ReactionTimer;
 use crate::core::input::PlayerLook;
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, TaskInfo, task_playing, task_selected};
-use crate::props::targets::{TargetMaterial, spawn_sphere};
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo, task_playing, task_selected};
+use crate::props::environment::{BackboardAssets, spawn_backboard_wall};
+use crate::props::particles::spawn_pop_burst;
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 use types::*;
 
 pub const INFO: TaskInfo = TaskInfo {
@@ -19,7 +21,10 @@ pub const INFO: TaskInfo = TaskInfo {
     name: "Flick / Reaction",
     description: "Flick to targets that appear for 1.2 s",
     scoring: ScoringMode::Click,
+    arena: ArenaKind::Default,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 pub fn plugin() -> impl Plugin {
@@ -38,12 +43,19 @@ impl Plugin for FlickPlugin {
             )
             .add_systems(
                 Update,
-                (handle_removals, spawn_after_delay, update_pop_particles)
+                (handle_removals, spawn_after_delay)
                     .chain()
+                    .in_set(GameplaySet::Scoring)
                     .run_if(task_playing(INFO.id)),
             )
-            .add_systems(OnEnter(AppState::Results), cleanup)
-            .add_systems(OnEnter(AppState::Menu), cleanup);
+            .add_systems(
+                OnEnter(AppState::Results),
+                cleanup.run_if(task_selected(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Menu),
+                cleanup.run_if(task_selected(INFO.id)),
+            );
     }
 }
 
@@ -75,11 +87,18 @@ fn random_position_away_from(rng: &mut FlickRng, avoid: Vec3) -> Vec3 {
 
 fn spawn_target(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     position: Vec3,
 ) {
-    let entity = spawn_sphere(commands, meshes, material, position, RADIUS, Some(LIFETIME));
+    let entity = spawn_sphere(
+        commands,
+        target_meshes,
+        material,
+        position,
+        RADIUS,
+        Some(LIFETIME),
+    );
     commands.entity(entity).insert((
         FlickEntity,
         FlickTarget,
@@ -87,73 +106,10 @@ fn spawn_target(
     ));
 }
 
-fn spawn_backboard_wall(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let backboard_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(0xD6, 0xD9, 0xDE),
-        perceptual_roughness: 0.92,
-        metallic: 0.01,
-        reflectance: 0.2,
-        ..default()
-    });
-
-    let shadow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(0x0a, 0x0c, 0x0f, 0x99),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 1.0,
-        metallic: 0.0,
-        ..default()
-    });
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH, WALL_HEIGHT, WALL_DEPTH))),
-        MeshMaterial3d(backboard_mat),
-        Transform::from_xyz(0.0, WALL_HEIGHT * 0.5, WALL_Z),
-        FlickEntity,
-    ));
-
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(WALL_WIDTH + 0.4, 0.002, 0.4))),
-        MeshMaterial3d(shadow_mat),
-        Transform::from_xyz(0.0, 0.0018, WALL_Z),
-        FlickEntity,
-    ));
-}
-
-fn spawn_pop_particles(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    material: &TargetMaterial,
-    pos: Vec3,
-    rng: &mut FlickRng,
-) {
-    let particle_mesh = meshes.add(Sphere::new(0.03));
-    for _ in 0..6 {
-        let vx = rng.gen_range(-1.8, 1.8);
-        let vy = rng.gen_range(-1.0, 2.0);
-        let vz = rng.gen_range(0.2, 1.8);
-
-        commands.spawn((
-            Mesh3d(particle_mesh.clone()),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(pos),
-            FlickPopParticle {
-                velocity: Vec3::new(vx, vy, vz),
-                timer: Timer::from_seconds(0.14, TimerMode::Once),
-            },
-            FlickEntity,
-        ));
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    backboard: Res<BackboardAssets>,
     mut rng: ResMut<FlickRng>,
     mut state: ResMut<FlickState>,
     mut look: ResMut<PlayerLook>,
@@ -170,7 +126,16 @@ fn setup(
         cam_t.rotation = Quat::IDENTITY;
     }
 
-    spawn_backboard_wall(&mut commands, &mut meshes, &mut materials);
+    let (wall, shadow) = spawn_backboard_wall(
+        &mut commands,
+        &backboard,
+        WALL_WIDTH,
+        WALL_HEIGHT,
+        WALL_DEPTH,
+        WALL_Z,
+    );
+    commands.entity(wall).insert(FlickEntity);
+    commands.entity(shadow).insert(FlickEntity);
 
     state.waiting = true;
     state.timer = rng.next_delay();
@@ -180,7 +145,7 @@ fn setup(
 #[allow(clippy::too_many_arguments)]
 fn handle_removals(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<FlickRng>,
     mut state: ResMut<FlickState>,
@@ -188,30 +153,44 @@ fn handle_removals(
     mut expired: MessageReader<TargetExpired>,
     targets: Query<(Entity, &Transform), With<FlickTarget>>,
 ) {
-    let mut handled: Vec<Entity> = Vec::new();
+    let mut handled: Option<Entity> = None;
 
     for hit in hits.read() {
-        if let Some((entity, transform)) = targets.iter().find(|(entity, _)| *entity == hit.entity) {
+        if let Ok((entity, transform)) = targets.get(hit.entity) {
             let hit_pos = transform.translation;
-            spawn_pop_particles(&mut commands, &mut meshes, &material, hit_pos, &mut rng);
+            let velocities = std::array::from_fn::<_, 6, _>(|_| {
+                Vec3::new(
+                    rng.gen_range(-1.8, 1.8),
+                    rng.gen_range(-1.0, 2.0),
+                    rng.gen_range(0.2, 1.8),
+                )
+            });
+            spawn_pop_burst(
+                &mut commands,
+                &target_meshes,
+                &material.0,
+                hit_pos,
+                0.03,
+                0.14,
+                velocities,
+            );
             state.last_position = Some(hit_pos);
             commands.entity(entity).despawn();
-            handled.push(entity);
+            handled = Some(entity);
         }
     }
     for event in expired.read() {
-        if handled.contains(&event.entity) {
+        if handled == Some(event.entity) {
             continue;
         }
-        if let Some((entity, transform)) = targets.iter().find(|(entity, _)| *entity == event.entity)
-        {
+        if let Ok((entity, transform)) = targets.get(event.entity) {
             state.last_position = Some(transform.translation);
             commands.entity(entity).despawn();
-            handled.push(entity);
+            handled = Some(entity);
         }
     }
 
-    if !handled.is_empty() {
+    if handled.is_some() {
         state.waiting = true;
         state.timer = rng.next_delay();
     }
@@ -219,7 +198,7 @@ fn handle_removals(
 
 fn spawn_after_delay(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<FlickRng>,
     time: Res<Time>,
@@ -237,26 +216,8 @@ fn spawn_after_delay(
         Some(last) => random_position_away_from(&mut rng, last),
         None => random_position(&mut rng),
     };
-    spawn_target(&mut commands, &mut meshes, &material, position);
+    spawn_target(&mut commands, &target_meshes, &material, position);
     state.waiting = false;
-}
-
-fn update_pop_particles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut particles: Query<(Entity, &mut Transform, &mut FlickPopParticle)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut transform, mut particle) in &mut particles {
-        particle.timer.tick(time.delta());
-        if particle.timer.is_finished() {
-            commands.entity(entity).despawn();
-        } else {
-            transform.translation += particle.velocity * dt;
-            let frac = 1.0 - particle.timer.fraction();
-            transform.scale = Vec3::splat(frac);
-        }
-    }
 }
 
 fn cleanup(

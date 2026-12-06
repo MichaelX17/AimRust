@@ -3,25 +3,7 @@ use bevy_egui::egui::{self, Align, Layout};
 use crate::core::config::{CrosshairStyle, Settings};
 use crate::core::ui::crosshair_preview::render_crosshair_preview_box_sized;
 use crate::core::ui::widgets;
-use super::components::{self, ROW_GAP, ROW_HEIGHT, SettingsCategory};
-
-pub fn render_crosshair_card(
-    ui: &mut egui::Ui,
-    width: f32,
-    height: f32,
-    settings: &mut Settings,
-) {
-    components::settings_card(
-        ui,
-        width,
-        height,
-        SettingsCategory::Crosshair,
-        "CROSSHAIR",
-        |ui| {
-            crosshair_controls(ui, settings);
-        },
-    );
-}
+use super::components::{self, ROW_GAP, ROW_HEIGHT};
 
 pub fn crosshair_controls(ui: &mut egui::Ui, settings: &mut Settings) {
     let avail = ui.available_width();
@@ -57,7 +39,7 @@ pub fn crosshair_controls(ui: &mut egui::Ui, settings: &mut Settings) {
                         egui::RichText::new("LIVE PREVIEW")
                             .size(10.5)
                             .strong()
-                            .color(widgets::TEXT_SUBTLE),
+                            .color(widgets::text_subtle()),
                     );
                 },
             );
@@ -94,13 +76,13 @@ fn crosshair_control_rows(ui: &mut egui::Ui, settings: &mut Settings) {
                 egui::Label::new(
                     egui::RichText::new("Style")
                         .size(13.0)
-                        .color(widgets::TEXT_WEAK),
+                        .color(widgets::text_weak()),
                 )
                 .truncate(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("crosshair_style")
-                    .selected_text(format!("{:?}", settings.crosshair.style))
+                    .selected_text(settings.crosshair.style.as_str())
                     .width(108.0)
                     .show_ui(ui, |ui| {
                         for style in [
@@ -112,7 +94,7 @@ fn crosshair_control_rows(ui: &mut egui::Ui, settings: &mut Settings) {
                             ui.selectable_value(
                                 &mut settings.crosshair.style,
                                 style,
-                                format!("{style:?}"),
+                                style.as_str(),
                             );
                         }
                     });
@@ -129,7 +111,7 @@ fn crosshair_control_rows(ui: &mut egui::Ui, settings: &mut Settings) {
                 egui::Label::new(
                     egui::RichText::new("Color")
                         .size(13.0)
-                        .color(widgets::TEXT_WEAK),
+                        .color(widgets::text_weak()),
                 )
                 .truncate(),
             );

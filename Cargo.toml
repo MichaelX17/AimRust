@@ -1,6 +1,6 @@
 [package]
 name = "AimRust"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2024"
 
 [dependencies]
@@ -20,22 +20,15 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "bevy_core_pipeline",
     "bevy_pbr",
     "bevy_gltf",
-    "bevy_text",
-    "bevy_ui_render",
-    "default_font",
-    "png",
-    "jpeg",
-    "hdr",
-    "ktx2",
-    "tonemapping_luts",
-    "zstd_rust",
-    "bevy_mikktspace",
 ] }
-bevy_egui = "=0.43.1"
+bevy_egui = { version = "=0.43.1", default-features = false, features = [
+    "default_fonts",
+    "render",
+    "manage_clipboard",
+] }
 serde = { version = "=1.0.229", features = ["derive"] }
 toml = "=1.2.1"
 dirs = "=7.0.0"
-ron = "=0.12.3"
 
 [profile.dev]
 opt-level = 1
@@ -45,7 +38,7 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"

@@ -7,8 +7,7 @@ use std::f32::consts::{PI, TAU};
 use bevy::prelude::*;
 
 use crate::core::camera::PlayerCamera;
-use crate::core::hit_zone::ReactionTimer;
-use crate::props::targets::{TargetMaterial, spawn_sphere};
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 use crate::world::superflicks_arena::{ATRIUM_TURRET_COUNT, LEVEL_Y, atrium_turret_top};
 
 use super::types::*;
@@ -17,7 +16,7 @@ use super::types::*;
 /// parabolic projectile orb from Level 4 perimeter floor turret `turret_idx`.
 pub fn spawn_turret_projectile(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    target_meshes: &TargetMeshes,
     material: &TargetMaterial,
     rng: &mut SuperFlicksRng,
     turret_idx: usize,
@@ -39,14 +38,13 @@ pub fn spawn_turret_projectile(
     let origin_xz = Vec2::new(origin.x, origin.z);
     let v_xz = (dest_xz - origin_xz) / t_flight;
 
-    let entity = spawn_sphere(commands, meshes, material, origin, radius, None);
+    let entity = spawn_sphere(commands, target_meshes, material, origin, radius, None);
     commands.entity(entity).insert((
         SuperFlicksEntity,
         SuperFlicksTarget {
             phase: 3,
             hit_offset_y: 0.0,
         },
-        ReactionTimer::new(),
         BallisticOrb {
             velocity: Vec3::new(v_xz.x, vy, v_xz.y),
             radius,
@@ -59,12 +57,19 @@ pub fn spawn_turret_projectile(
 pub fn update_phase4_projectiles(
     mut commands: Commands,
     time: Res<Time>,
+    state: Res<SuperFlicksState>,
     mut orbs: Query<(Entity, &mut Transform, &mut BallisticOrb)>,
 ) {
+    if state.active_phase != 3 {
+        return;
+    }
     let dt = time.delta_secs();
     let floor_y = LEVEL_Y[3];
 
     for (entity, mut transform, mut orb) in &mut orbs {
+        if state.killed_this_frame == Some(entity) {
+            continue;
+        }
         orb.velocity.y -= PHASE4_GRAVITY * dt;
         transform.translation += orb.velocity * dt;
 
@@ -102,11 +107,11 @@ pub fn update_phase4_projectiles(
 pub fn tick_phase4_turrets(
     mut commands: Commands,
     time: Res<Time>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut state: ResMut<SuperFlicksState>,
     mut rng: ResMut<SuperFlicksRng>,
-    cameras: Query<&GlobalTransform, With<PlayerCamera>>,
+    cameras: Query<&Transform, With<PlayerCamera>>,
     orbs: Query<Entity, With<BallisticOrb>>,
 ) {
     if state.active_phase != 3 || !state.phase_spawned {
@@ -126,8 +131,8 @@ pub fn tick_phase4_turrets(
     if state.phase4_launch_timer <= 0.0 {
         let look_yaw = cameras
             .single()
-            .map(|gt| {
-                let fwd = *gt.forward();
+            .map(|tr| {
+                let fwd = *tr.forward();
                 fwd.x.atan2(-fwd.z)
             })
             .unwrap_or(0.0);
@@ -135,7 +140,7 @@ pub fn tick_phase4_turrets(
         let (turret, sweep_dir) = pick_forward_turret(&mut rng, look_yaw, state.last_turret);
         spawn_turret_projectile(
             &mut commands,
-            &mut meshes,
+            &target_meshes,
             &material,
             &mut rng,
             turret,
@@ -155,41 +160,56 @@ fn pick_forward_turret(
     last_turret: Option<usize>,
 ) -> (usize, f32) {
     let max_fov_half = 72.0f32.to_radians();
-    let mut candidates: Vec<(usize, f32)> = Vec::with_capacity(6);
+    let mut candidates = [(0usize, 0.0f32); ATRIUM_TURRET_COUNT];
+    let mut cand_len = 0usize;
 
     for idx in 0..ATRIUM_TURRET_COUNT {
         let turret_angle = (idx as f32 + 0.5) / ATRIUM_TURRET_COUNT as f32 * TAU;
         let delta = wrap_pi(turret_angle - look_yaw);
         if delta.abs() <= max_fov_half {
-            // Left turret (delta < 0) launches left->right (+1); right turret launches right->left (-1)
             let sweep_dir = if delta < 0.0 { 1.0 } else { -1.0 };
-            candidates.push((idx, sweep_dir));
+            candidates[cand_len] = (idx, sweep_dir);
+            cand_len += 1;
         }
     }
 
-    if candidates.is_empty() {
+    if cand_len == 0 {
         return (0, -1.0);
     }
 
-    let filtered: Vec<(usize, f32)> = candidates
-        .iter()
-        .copied()
-        .filter(|(idx, _)| Some(*idx) != last_turret)
-        .collect();
-    let pool = if filtered.is_empty() {
-        &candidates
+    let mut filtered = [(0usize, 0.0f32); ATRIUM_TURRET_COUNT];
+    let mut filt_len = 0usize;
+    for &entry in &candidates[..cand_len] {
+        if Some(entry.0) != last_turret {
+            filtered[filt_len] = entry;
+            filt_len += 1;
+        }
+    }
+    if filt_len > 0 {
+        filtered[rng.gen_usize(filt_len)]
     } else {
-        &filtered
-    };
-    pool[rng.gen_usize(pool.len())]
+        candidates[rng.gen_usize(cand_len)]
+    }
 }
 
-fn wrap_pi(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= TAU;
+pub(crate) fn wrap_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -PI {
-        angle += TAU;
+    (angle + PI).rem_euclid(TAU) - PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_pi_handles_large_and_non_finite_angles() {
+        assert!((wrap_pi(0.0)).abs() < 1e-5);
+        assert!((wrap_pi(TAU)).abs() < 1e-5);
+        assert!((wrap_pi(-3.0 * PI) - (-PI)).abs() < 1e-4 || (wrap_pi(-3.0 * PI) - PI).abs() < 1e-4);
+        assert_eq!(wrap_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_pi(f32::NAN), 0.0);
     }
-    angle
 }

@@ -6,18 +6,22 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 
 use crate::core::camera::PlayerCamera;
+use crate::core::hit::GameplaySet;
 use crate::core::hit_zone::ReactionTimer;
 use crate::core::input::PlayerLook;
 use crate::core::state::AppState;
-use crate::core::task_api::{ScoringMode, TaskInfo, task_playing, task_selected};
-use crate::props::targets::{TargetMaterial, spawn_sphere};
+use crate::core::task_api::{ArenaKind, ScoringMode, TaskInfo, task_playing, task_selected};
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_sphere};
 
 pub const INFO: TaskInfo = TaskInfo {
     id: "tracking_follow",
     name: "Tracking: Follow",
     description: "Keep the crosshair on a moving target",
     scoring: ScoringMode::Tracking,
+    arena: ArenaKind::Default,
     is_sniper_mode: false,
+    custom_scoring: false,
+    auto_despawn_hitboxes: true,
 };
 
 const RADIUS: f32 = 0.35;
@@ -87,20 +91,37 @@ impl Plugin for TrackingFollowPlugin {
                 OnEnter(AppState::Countdown),
                 setup.run_if(task_selected(INFO.id)),
             )
-            .add_systems(Update, movement.run_if(task_playing(INFO.id)))
-            .add_systems(OnEnter(AppState::Results), cleanup)
-            .add_systems(OnEnter(AppState::Menu), cleanup);
+            .add_systems(
+                Update,
+                movement
+                    .before(GameplaySet::Hitscan)
+                    .run_if(task_playing(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Results),
+                cleanup.run_if(task_selected(INFO.id)),
+            )
+            .add_systems(
+                OnEnter(AppState::Menu),
+                cleanup.run_if(task_selected(INFO.id)),
+            );
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    target_meshes: Res<TargetMeshes>,
     material: Res<TargetMaterial>,
     mut rng: ResMut<TrackingFollowRng>,
     mut look: ResMut<PlayerLook>,
     mut cameras: Query<&mut Transform, With<PlayerCamera>>,
+    existing: Query<Entity, With<TrackingFollowEntity>>,
 ) {
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
     *look = PlayerLook::default();
     if let Ok(mut cam_t) = cameras.single_mut() {
         cam_t.translation = Vec3::new(0.0, 1.7, 0.0);
@@ -115,7 +136,7 @@ fn setup(
     let direction = rng.next_direction() * SPEED;
     let change_in = rng.gen_range(MIN_CHANGE, MAX_CHANGE);
 
-    let entity = spawn_sphere(&mut commands, &mut meshes, &material, start, RADIUS, None);
+    let entity = spawn_sphere(&mut commands, &target_meshes, &material, start, RADIUS, None);
     commands.entity(entity).insert((
         TrackingFollowEntity,
         ReactionTimer::new(),

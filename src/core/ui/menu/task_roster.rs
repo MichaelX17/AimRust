@@ -1,12 +1,15 @@
+use std::borrow::Cow;
+
 use bevy::prelude::*;
-use bevy_egui::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use bevy_egui::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use super::components::{self, CardIcon};
 use crate::core::round::RoundDuration;
 use crate::core::state::AppState;
 use crate::core::storage::Scores;
 use crate::core::task_api::{SelectedTask, TaskRegistry};
-use crate::core::ui::widgets;
+use crate::core::ui::icons::{self, Icon};
+use crate::core::ui::{fonts, theme, widgets};
 
 /// Short subtitles for the featured modes; other tasks fall back to their description.
 const FEATURED: [(&str, &str); 4] = [
@@ -39,7 +42,7 @@ pub fn render_task_roster(ui: &mut egui::Ui, size: Vec2, params: TaskRosterParam
         components::card_header(
             ui,
             CardIcon::Clipboard,
-            widgets::TARGET_YELLOW,
+            widgets::target_yellow(),
             "Your Tasks",
             None,
             |ui| {
@@ -47,7 +50,7 @@ pub fn render_task_roster(ui: &mut egui::Ui, size: Vec2, params: TaskRosterParam
                     egui::Button::new(
                         egui::RichText::new("View all")
                             .size(12.0)
-                            .color(widgets::TEXT_WEAK),
+                            .color(widgets::text_weak()),
                     )
                     .frame(false),
                 );
@@ -59,25 +62,26 @@ pub fn render_task_roster(ui: &mut egui::Ui, size: Vec2, params: TaskRosterParam
         ui.add_space(6.0);
         column_header(ui);
 
-        let query = search_query.trim().to_ascii_lowercase();
+        let query = search_query.trim();
 
-        // Featured modes first (in order), then any other registered task.
-        let mut rows: Vec<(&'static str, &'static str, String)> = Vec::new();
+        // Featured modes first (in order), then any other registered task (zero-copy subtitles).
+        let mut rows: Vec<(&'static str, &'static str, &'static str)> =
+            Vec::with_capacity(registry.0.len());
         for (id, sub) in FEATURED {
             if let Some(t) = registry.0.iter().find(|t| t.id == id) {
-                rows.push((t.id, t.name, sub.to_string()));
+                rows.push((t.id, t.name, sub));
             }
         }
         for t in &registry.0 {
             if !FEATURED.iter().any(|(id, _)| *id == t.id) {
-                rows.push((t.id, t.name, t.description.to_string()));
+                rows.push((t.id, t.name, t.description));
             }
         }
         if !query.is_empty() {
             rows.retain(|(id, name, sub)| {
-                name.to_ascii_lowercase().contains(&query)
-                    || sub.to_ascii_lowercase().contains(&query)
-                    || id.to_ascii_lowercase().contains(&query)
+                contains_ignore_ascii_case(name, query)
+                    || contains_ignore_ascii_case(sub, query)
+                    || contains_ignore_ascii_case(id, query)
             });
         }
 
@@ -93,7 +97,7 @@ pub fn render_task_roster(ui: &mut egui::Ui, size: Vec2, params: TaskRosterParam
                         ui.label(
                             egui::RichText::new("No matching tasks")
                                 .size(12.5)
-                                .color(widgets::TEXT_WEAK),
+                                .color(widgets::text_weak()),
                         );
                     });
                 }
@@ -117,23 +121,23 @@ pub fn render_task_roster(ui: &mut egui::Ui, size: Vec2, params: TaskRosterParam
 }
 
 fn column_header(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, egui::CornerRadius::same(6), widgets::SURFACE_2);
-    let font = FontId::proportional(11.0);
+    p.rect_filled(rect, egui::CornerRadius::same(6), widgets::surface_2());
+    let font = fonts::bold(10.0);
     p.text(
         Pos2::new(rect.left() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
-        "Task",
+        "SCENARIO",
         font.clone(),
-        widgets::TEXT_SUBTLE,
+        widgets::text_subtle(),
     );
     p.text(
         Pos2::new(rect.right() - 48.0, rect.center().y),
         Align2::RIGHT_CENTER,
-        "High Score",
+        "HIGH SCORE",
         font,
-        widgets::TEXT_SUBTLE,
+        widgets::text_subtle(),
     );
 }
 
@@ -141,78 +145,88 @@ fn task_row(ui: &mut egui::Ui, name: &str, sub: &str, best: Option<i32>, selecte
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hovered = response.hovered();
+    let hover = ui.ctx().animate_bool_responsive(response.id, response.hovered());
     let p = ui.painter_at(rect);
 
-    if hovered || selected {
+    let bg = if selected {
+        theme::lerp_color(
+            theme::with_alpha(widgets::accent_cyan(), 22),
+            widgets::surface_hover(),
+            hover * 0.4,
+        )
+    } else {
+        theme::lerp_color(Color32::TRANSPARENT, widgets::surface_hover(), hover * 0.85)
+    };
+    if bg.a() > 0 {
         p.rect_filled(
             rect.shrink2(Vec2::new(0.0, 2.0)),
-            egui::CornerRadius::same(8),
-            widgets::SURFACE_HOVER,
+            egui::CornerRadius::same(theme::radius_md()),
+            bg,
         );
     }
     if selected {
         p.rect_filled(
             Rect::from_min_size(
-                rect.left_top() + Vec2::new(0.0, 10.0),
-                Vec2::new(3.0, ROW_H - 20.0),
+                rect.left_top() + Vec2::new(2.0, 11.0),
+                Vec2::new(3.0, ROW_H - 22.0),
             ),
-            egui::CornerRadius::same(1),
-            widgets::TARGET_YELLOW,
+            egui::CornerRadius::same(2),
+            widgets::accent_cyan(),
         );
-    } else if !hovered {
+    } else if hover < 0.15 {
         p.line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0, widgets::GRID),
+            Stroke::new(1.0, theme::divider_color()),
         );
     }
 
-    let text_clip = Rect::from_min_max(rect.min, Pos2::new(rect.right() - 120.0, rect.bottom()));
+    let text_right = (rect.right() - 120.0).max(rect.min.x + 20.0);
+    let text_clip = Rect::from_min_max(rect.min, Pos2::new(text_right, rect.bottom()));
     let tp = ui.painter_at(text_clip);
     tp.text(
-        Pos2::new(rect.left() + 12.0, rect.top() + 16.0),
+        Pos2::new(rect.left() + 12.0, rect.top() + 17.0),
         Align2::LEFT_CENTER,
         name,
-        FontId::proportional(13.5),
-        Color32::WHITE,
+        if selected { fonts::bold(13.5) } else { fonts::medium(13.5) },
+        widgets::text(),
     );
     tp.text(
         Pos2::new(rect.left() + 12.0, rect.top() + 34.0),
         Align2::LEFT_CENTER,
         sub,
-        FontId::proportional(11.0),
-        widgets::TEXT_SUBTLE,
+        fonts::regular(11.0),
+        widgets::text_subtle(),
     );
 
-    let (score, color) = match best {
-        Some(s) => (widgets::thousands(s as i64), Color32::WHITE),
-        None => ("—".to_string(), widgets::TEXT_WEAK),
+    let (score, color): (Cow<'static, str>, Color32) = match best {
+        Some(s) => (Cow::Owned(widgets::thousands(s as i64)), widgets::text()),
+        None => (Cow::Borrowed("—"), widgets::text_subtle()),
     };
     p.text(
         Pos2::new(rect.right() - 48.0, rect.center().y),
         Align2::RIGHT_CENTER,
-        score,
-        FontId::monospace(13.5),
+        score.as_ref(),
+        fonts::mono(13.0),
         color,
     );
 
-    // Play affordance: dark-slate disc that lights up in target yellow on hover.
+    // Animated Heronite circular play button (lifts to crisp white on hover)
     let c = Pos2::new(rect.right() - 20.0, rect.center().y);
-    let (disc, glyph) = if hovered {
-        (widgets::TARGET_YELLOW, widgets::BG)
-    } else {
-        (widgets::SURFACE_2, widgets::TARGET_YELLOW)
-    };
+    let disc = theme::lerp_color(widgets::surface_2(), theme::play_fill(), hover);
+    let glyph = theme::lerp_color(widgets::accent_cyan(), theme::play_text(), hover);
     p.circle_filled(c, 12.5, disc);
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            c + Vec2::new(-3.2, -5.0),
-            c + Vec2::new(5.0, 0.0),
-            c + Vec2::new(-3.2, 5.0),
-        ],
-        glyph,
-        Stroke::NONE,
-    ));
+    icons::paint(&p, Icon::Play, c + Vec2::new(0.5, 0.0), 12.0, glyph);
 
     response.clicked()
+}
+
+pub(super) fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(n.len())
+        .any(|w| w.eq_ignore_ascii_case(n))
 }

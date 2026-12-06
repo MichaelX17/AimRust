@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use crate::core::hit::CoverWall;
 use crate::core::score::RoundScore;
-use crate::props::targets::spawn_capsule_target;
+use crate::props::targets::{TargetMaterial, TargetMeshes, spawn_capsule_target};
 use super::types::*;
 
 pub type PeekWallQuery<'w, 's> = Query<
@@ -36,19 +36,19 @@ pub fn rotate_depth(
 pub fn spawn_and_move_peeks(
     mut commands: Commands,
     time: Res<Time>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    peek_materials: Res<PeekMaterials>,
+    target_meshes: Res<TargetMeshes>,
+    target_material: Res<TargetMaterial>,
     mut state: ResMut<PeekExerciseState>,
     mut rng: ResMut<PeekRng>,
     mut score: ResMut<RoundScore>,
-    mut targets: Query<(&mut Transform, &mut PeekTarget)>,
+    mut targets: Query<(&mut Transform, &mut PeekTarget, &mut PeekVisualState)>,
     mut walls: PeekWallQuery,
 ) {
     let dt = time.delta_secs();
 
     // 1. Target movement & lifecycle
     let mut target_expired = false;
-    for (mut transform, mut target) in &mut targets {
+    for (mut transform, mut target, mut visual) in &mut targets {
         target.lifetime_timer.tick(time.delta());
         if target.lifetime_timer.is_finished()
             && !matches!(target.phase, PeekPhase::Feedback { .. } | PeekPhase::Done)
@@ -57,6 +57,7 @@ pub fn spawn_and_move_peeks(
                 timer: Timer::from_seconds(0.3, TimerMode::Once),
                 is_headshot: false,
             };
+            *visual = PeekVisualState::Despawn;
             score.points -= 5;
         }
 
@@ -119,6 +120,7 @@ pub fn spawn_and_move_peeks(
                             timer: Timer::from_seconds(0.3, TimerMode::Once),
                             is_headshot: false,
                         };
+                        *visual = PeekVisualState::Despawn;
                         score.points -= 5;
                     } else {
                         target.phase = PeekPhase::Retreat;
@@ -137,6 +139,7 @@ pub fn spawn_and_move_peeks(
                         timer: Timer::from_seconds(0.3, TimerMode::Once),
                         is_headshot: false,
                     };
+                    *visual = PeekVisualState::Despawn;
                     score.points -= 5;
                 }
             }
@@ -214,8 +217,8 @@ pub fn spawn_and_move_peeks(
             let target_pos = Vec3::new(start_x, 0.0, depth_z - 0.35);
             let target_entity = spawn_capsule_target(
                 &mut commands,
-                &mut meshes,
-                peek_materials.target.clone(),
+                &target_meshes,
+                target_material.0.clone(),
                 target_pos,
             );
 
@@ -234,6 +237,7 @@ pub fn spawn_and_move_peeks(
                     speed_retreat,
                     jump_time: 0.0,
                 },
+                PeekVisualState::Normal,
                 PeekExerciseEntity,
             ));
 

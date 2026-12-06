@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const PORTABLE_MARKER_NAMES: &[&str] = &[
     "portable.ini",
@@ -89,21 +90,22 @@ fn find_portable_marker_in_dir(dir: &Path) -> bool {
 /// Checks if portable mode is enabled, returning the target portable root folder where
 /// `AimRust.config` should reside if found.
 pub fn portable_root_dir() -> Option<PathBuf> {
-    for dir in app_dir_candidates() {
-        if find_portable_marker_in_dir(&dir) {
-            return Some(dir);
+    let candidates = app_dir_candidates();
+    for dir in &candidates {
+        if find_portable_marker_in_dir(dir) {
+            return Some(dir.clone());
         }
     }
-    false_if_appimage_dir()
+    false_if_appimage_dir(&candidates)
 }
 
 /// Helper to ensure if an AppImage folder has `AimRust.config` already present,
 /// it can also be treated as portable root even if marker check had an edge case.
-fn false_if_appimage_dir() -> Option<PathBuf> {
-    for dir in app_dir_candidates() {
+fn false_if_appimage_dir(candidates: &[PathBuf]) -> Option<PathBuf> {
+    for dir in candidates {
         let config_folder = dir.join(PORTABLE_CONFIG_DIR);
         if config_folder.is_dir() {
-            return Some(dir);
+            return Some(dir.clone());
         }
     }
     None
@@ -115,12 +117,15 @@ pub fn is_portable() -> bool {
     portable_root_dir().is_some()
 }
 
-/// Returns the base directory for storing configuration and runtime data.
+/// Returns the cached base directory for storing configuration and runtime data.
 /// If `portable.ini` (or `AimRust.config`) is detected, this returns `<root>/AimRust.config`,
 /// ensuring the directory exists.
-/// Otherwise, falls back to the system config directory `dirs::config_dir()/AimRust` (or the provided `fallback_subdir`).
+/// Otherwise, falls back to the system config directory `dirs::config_dir()/AimRust`.
 pub fn base_config_dir() -> Option<PathBuf> {
-    base_config_dir_with_fallback(DEFAULT_CONFIG_SUBDIR)
+    static CACHED_BASE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    CACHED_BASE_DIR
+        .get_or_init(|| base_config_dir_with_fallback(DEFAULT_CONFIG_SUBDIR))
+        .clone()
 }
 
 /// Returns the base configuration directory, using `fallback_subdir` under `dirs::config_dir()`
@@ -138,11 +143,6 @@ pub fn base_config_dir_with_fallback(fallback_subdir: &str) -> Option<PathBuf> {
 /// Resolves a configuration file path given its filename.
 pub fn config_file_path(filename: &str) -> Option<PathBuf> {
     base_config_dir().map(|dir| dir.join(filename))
-}
-
-/// Resolves a configuration file path with a custom fallback subdirectory for non-portable mode.
-pub fn config_file_path_with_fallback(filename: &str, fallback_subdir: &str) -> Option<PathBuf> {
-    base_config_dir_with_fallback(fallback_subdir).map(|dir| dir.join(filename))
 }
 
 #[cfg(test)]

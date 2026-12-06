@@ -3,10 +3,9 @@ use bevy::window::PrimaryWindow;
 
 use crate::core::camera::PlayerCamera;
 use crate::core::config::Settings;
-use crate::core::crosshair::CrosshairRoot;
 use crate::core::input::CursorFree;
 use crate::core::state::AppState;
-use crate::props::gun::{GUN_OFFSET, GUN_ROT, Gun};
+use crate::props::gun::{GUN_ROT, Gun, gun_base_offset};
 
 /// Valorant Chamber Headhunter ADS zoom ratio (exact 1.5x zoom).
 pub const HEADHUNTER_ZOOM_RATIO: f32 = 1.50;
@@ -41,13 +40,9 @@ impl Plugin for AdsPlugin {
         app.init_resource::<AdsState>()
             .add_systems(
                 Update,
-                (
-                    update_ads_input,
-                    apply_ads_camera,
-                    apply_ads_gun,
-                    apply_ads_crosshair,
-                )
-                    .chain(),
+                (update_ads_input, apply_ads_camera, apply_ads_gun)
+                    .chain()
+                    .run_if(in_gameplay),
             )
             .add_systems(OnEnter(AppState::Menu), reset_ads)
             .add_systems(OnEnter(AppState::Paused), reset_ads)
@@ -55,6 +50,10 @@ impl Plugin for AdsPlugin {
             .add_systems(OnEnter(AppState::TaskSelect), reset_ads)
             .add_systems(OnEnter(AppState::TimeSelect), reset_ads);
     }
+}
+
+fn in_gameplay(state: Res<State<AppState>>) -> bool {
+    matches!(*state.get(), AppState::Playing | AppState::Countdown)
 }
 
 /// Detects right-click in gameplay and smoothly updates ADS progress.
@@ -108,10 +107,10 @@ fn apply_ads_camera(
     let Ok(window) = windows.single() else {
         return;
     };
-    let aspect = window.width() / window.height().max(1.0);
+    let aspect = window.width().max(1.0) / window.height().max(1.0);
 
     let zoom = 1.0 + (HEADHUNTER_ZOOM_RATIO - 1.0) * ads.progress;
-    let current_fov_h = settings.fov_h / zoom;
+    let current_fov_h = settings.fov_h.clamp(30.0, 160.0) / zoom;
     let half_h = (current_fov_h * 0.5).to_radians();
     let vertical = 2.0 * (half_h.tan() / aspect).atan();
 
@@ -142,7 +141,9 @@ fn apply_ads_gun(
         headhunter.gun_kick_timer.tick(time.delta());
     }
 
-    let recoil_enabled = settings.is_none_or(|s| s.recoil_enabled);
+    let recoil_enabled = settings.as_deref().is_none_or(|s| s.recoil_enabled);
+    let gun_cfg = settings.as_deref().map(|s| s.gun).unwrap_or_default();
+    let hip_offset = gun_base_offset(&gun_cfg);
 
     let k = if recoil_enabled && headhunter.is_ads && !headhunter.gun_kick_timer.is_finished() {
         (1.0 - headhunter.gun_kick_timer.fraction()).powi(2)
@@ -152,36 +153,18 @@ fn apply_ads_gun(
 
     for mut transform in &mut guns {
         if ads.progress > 0.0 {
-            let base_pos = GUN_OFFSET.lerp(HEADHUNTER_ADS_GUN_OFFSET, ads.progress);
+            let base_pos = hip_offset.lerp(HEADHUNTER_ADS_GUN_OFFSET, ads.progress);
             // k: kicks slightly back (0.045*k) and dips 8mm downward (-0.008*k)
             transform.translation = base_pos + Vec3::new(0.0, -0.008 * k, 0.045 * k);
             transform.rotation = GUN_ROT * Quat::from_rotation_x(0.075 * k);
+        } else {
+            transform.translation = hip_offset;
+            transform.rotation = GUN_ROT;
         }
     }
 }
 
-/// Hides the default hipfire crosshair during ADS so the Chamber optic reticle takes over.
-fn apply_ads_crosshair(
-    ads: Res<AdsState>,
-    mut crosshairs: Query<&mut Visibility, With<CrosshairRoot>>,
-    mut was_hidden: Local<bool>,
-) {
-    let should_hide = ads.progress > 0.4;
-    if should_hide == *was_hidden {
-        return;
-    }
-    *was_hidden = should_hide;
-
-    for mut vis in &mut crosshairs {
-        *vis = if should_hide {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-    }
-}
-
-/// Resets ADS and restores camera, gun, and crosshair when exiting gameplay.
+/// Resets ADS and restores camera and gun when exiting gameplay.
 fn reset_ads(
     mut ads: ResMut<AdsState>,
     mut headhunter: ResMut<crate::core::settings::HeadhunterAdsState>,
@@ -189,7 +172,6 @@ fn reset_ads(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<&mut Projection, With<PlayerCamera>>,
     mut guns: Query<&mut Transform, With<Gun>>,
-    mut crosshairs: Query<&mut Visibility, With<CrosshairRoot>>,
 ) {
     ads.progress = 0.0;
     ads.is_active = false;
@@ -197,16 +179,19 @@ fn reset_ads(
     headhunter.current_recoil_pitch = 0.0;
     headhunter.current_recoil_yaw = 0.0;
 
-    for mut vis in &mut crosshairs {
-        *vis = Visibility::Inherited;
-    }
+    let gun_cfg = settings.as_deref().map(|s| s.gun).unwrap_or_default();
+    let hip_offset = gun_base_offset(&gun_cfg);
     for mut transform in &mut guns {
-        transform.translation = GUN_OFFSET;
+        transform.translation = hip_offset;
         transform.rotation = GUN_ROT;
     }
-    let fov_h = settings.as_deref().map(|s| s.fov_h).unwrap_or(103.0);
+    let fov_h = settings
+        .as_deref()
+        .map(|s| s.fov_h)
+        .unwrap_or(103.0)
+        .clamp(30.0, 160.0);
     if let Ok(window) = windows.single() {
-        let aspect = window.width() / window.height().max(1.0);
+        let aspect = window.width().max(1.0) / window.height().max(1.0);
         let half_h = (fov_h * 0.5).to_radians();
         let vertical = 2.0 * (half_h.tan() / aspect).atan();
         for mut projection in &mut cameras {
