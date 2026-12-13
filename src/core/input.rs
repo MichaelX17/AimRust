@@ -22,25 +22,41 @@ pub struct PlayerLook {
 #[derive(Resource, Default)]
 pub struct CursorFree(pub bool);
 
+/// Ephemeral sensitivity override used by Adaptive Sensitivity Finder blinded trials.
+/// Never mutates `Settings.sens` so the user's saved config cannot be polluted.
+#[derive(Resource, Default)]
+pub struct SensitivityOverride(pub Option<f32>);
+
+/// Raw mouse delta accumulated during the current gameplay frame (for behavioral telemetry).
+#[derive(Resource, Default)]
+pub struct FrameMouseDelta(pub Vec2);
+
 /// Sent on left click in gameplay (consumed by hit detection).
 #[derive(Message)]
 pub struct Shot;
 
 pub struct InputPlugin;
 
+fn in_active_play(state: Res<State<AppState>>) -> bool {
+    matches!(*state.get(), AppState::Playing | AppState::SensFinderPlaying)
+}
+
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerLook>()
             .init_resource::<CursorFree>()
+            .init_resource::<SensitivityOverride>()
+            .init_resource::<FrameMouseDelta>()
             .add_message::<Shot>()
             .add_systems(OnEnter(AppState::Countdown), reset_look)
+            .add_systems(OnEnter(AppState::SensFinderSetup), reset_look)
             .add_systems(Update, (sync_cursor, update_fov))
             .add_systems(
                 Update,
                 (mouse_look.after(sync_cursor), shoot)
                     .chain()
                     .in_set(GameplaySet::Input)
-                    .run_if(in_state(AppState::Playing)),
+                    .run_if(in_active_play),
             );
     }
 }
@@ -60,17 +76,23 @@ fn reset_look(
 /// Also re-locks cursor on focus regain so Alt-Tab during play does not leave it unlocked.
 fn sync_cursor(
     state: Res<State<AppState>>,
+    calib: Option<Res<crate::core::sens_finder::calibration::DpiCalibrationState>>,
     mut cursor_free: ResMut<CursorFree>,
     mut focus_events: MessageReader<WindowFocused>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let regained_focus = focus_events.read().any(|e| e.focused);
-    if !state.is_changed() && !regained_focus {
+    let calib_changed = calib.as_ref().is_some_and(|c| c.is_changed());
+    if !state.is_changed() && !regained_focus && !calib_changed {
         return;
     }
 
-    let in_game = matches!(*state.get(), AppState::Countdown | AppState::Playing);
-    if state.is_changed() {
+    let calib_capturing = calib.as_ref().is_some_and(|c| c.capturing);
+    let in_game = matches!(
+        *state.get(),
+        AppState::Countdown | AppState::Playing | AppState::SensFinderPlaying
+    ) || calib_capturing;
+    if state.is_changed() || calib_changed {
         cursor_free.0 = !in_game;
     }
 
@@ -85,15 +107,19 @@ fn sync_cursor(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn mouse_look(
     settings: Res<Settings>,
+    sens_override: Res<SensitivityOverride>,
     cursor_free: Res<CursorFree>,
     ads: Res<AdsState>,
     mut look: ResMut<PlayerLook>,
+    mut frame_delta: ResMut<FrameMouseDelta>,
     mut motion: MessageReader<MouseMotion>,
     mut cameras: Query<&mut Transform, With<PlayerCamera>>,
 ) {
     if cursor_free.0 {
+        frame_delta.0 = Vec2::ZERO;
         motion.clear();
         return;
     }
@@ -102,12 +128,14 @@ pub fn mouse_look(
     for event in motion.read() {
         delta += event.delta;
     }
+    frame_delta.0 = delta;
     if delta == Vec2::ZERO {
         return;
     }
 
     let zoom = 1.0 + (HEADHUNTER_ZOOM_RATIO - 1.0) * ads.progress;
-    let deg = (settings.sens / zoom) * BASE_DEG_PER_COUNT;
+    let active_sens = sens_override.0.unwrap_or(settings.sens);
+    let deg = (active_sens / zoom) * BASE_DEG_PER_COUNT;
     look.yaw = (look.yaw - delta.x * deg + 180.0).rem_euclid(360.0) - 180.0;
     look.pitch = (look.pitch - delta.y * deg).clamp(-89.0, 89.0);
 

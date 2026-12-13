@@ -21,6 +21,7 @@ pub mod pause_widgets;
 pub mod results;
 pub mod sandbox_overlay;
 pub mod scope;
+pub mod sens_finder;
 pub mod settings;
 pub mod task_select;
 pub mod theme;
@@ -106,9 +107,14 @@ impl Plugin for UiPlugin {
                     settings::settings_screen.run_if(in_state(AppState::Settings)),
                     task_select::task_select_ui.run_if(in_state(AppState::TaskSelect)),
                     time_select::time_select_ui.run_if(in_state(AppState::TimeSelect)),
+                    sens_finder::sens_finder_setup_ui.run_if(in_state(AppState::SensFinderSetup)),
+                    sens_finder::sens_finder_results_ui
+                        .run_if(in_state(AppState::SensFinderResults)),
                     palette::palette_ui.run_if(in_menu_shell),
                     hud::hud_ui.run_if(in_gameplay_or_paused),
                     hud::countdown_ui.run_if(in_state(AppState::Countdown)),
+                    sens_finder::sens_finder_hud_ui.run_if(in_state(AppState::SensFinderPlaying)),
+                    sens_finder::sens_finder_pause_ui.run_if(in_state(AppState::SensFinderPaused)),
                     crosshair::crosshair_ui.run_if(in_gameplay),
                     scope::scope_ui.run_if(in_gameplay),
                     sandbox_overlay::sandbox_debug_overlay.run_if(task_playing("sandbox")),
@@ -159,23 +165,17 @@ fn sync_app_logo(mut logo: ResMut<AppLogo>, mut contexts: EguiContexts) {
 fn in_menu_shell(state: Res<State<AppState>>) -> bool {
     matches!(
         *state.get(),
-        AppState::Menu
-            | AppState::Appearance
-            | AppState::TaskSelect
-            | AppState::Settings
-            | AppState::TimeSelect
+        AppState::Menu | AppState::Appearance | AppState::TaskSelect | AppState::Settings
+            | AppState::TimeSelect | AppState::SensFinderSetup | AppState::SensFinderResults
     )
 }
 
 fn in_gameplay(state: Res<State<AppState>>) -> bool {
-    matches!(*state.get(), AppState::Playing | AppState::Countdown)
+    matches!(*state.get(), AppState::Playing | AppState::Countdown | AppState::SensFinderPlaying)
 }
 
 fn in_gameplay_or_paused(state: Res<State<AppState>>) -> bool {
-    matches!(
-        *state.get(),
-        AppState::Playing | AppState::Countdown | AppState::Paused
-    )
+    matches!(*state.get(), AppState::Playing | AppState::Countdown | AppState::Paused)
 }
 
 /// Applies the live Dark/Light theme and custom colors from `Settings.appearance`;

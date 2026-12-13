@@ -66,6 +66,10 @@ pub enum GameplaySet {
     RoundTick,
 }
 
+fn in_hitscan_play(state: Res<State<AppState>>) -> bool {
+    matches!(*state.get(), AppState::Playing | AppState::SensFinderPlaying)
+}
+
 pub struct HitPlugin;
 
 impl Plugin for HitPlugin {
@@ -87,6 +91,7 @@ impl Plugin for HitPlugin {
                     .chain(),
             )
             .add_systems(OnExit(AppState::Playing), clear_aiming)
+            .add_systems(OnExit(AppState::SensFinderPlaying), clear_aiming)
             .add_systems(
                 Update,
                 (
@@ -97,7 +102,7 @@ impl Plugin for HitPlugin {
                 )
                     .chain()
                     .in_set(GameplaySet::Hitscan)
-                    .run_if(in_state(AppState::Playing)),
+                    .run_if(in_hitscan_play),
             );
     }
 }

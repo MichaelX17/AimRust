@@ -36,8 +36,48 @@ impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ArenaCache>()
             .add_systems(OnEnter(AppState::Countdown), spawn_arena)
+            .add_systems(
+                OnEnter(AppState::SensFinderPlaying),
+                spawn_sens_finder_arena,
+            )
             .add_systems(OnEnter(AppState::Results), cleanup_arena)
+            .add_systems(OnEnter(AppState::SensFinderSetup), cleanup_arena)
+            .add_systems(OnEnter(AppState::SensFinderResults), cleanup_arena)
             .add_systems(OnEnter(AppState::Menu), cleanup_arena);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_sens_finder_arena(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut std_materials: ResMut<Assets<StandardMaterial>>,
+    mut cache: ResMut<ArenaCache>,
+    settings: Res<Settings>,
+    existing: Query<Entity, With<ArenaEntity>>,
+) {
+    if !existing.is_empty() {
+        return;
+    }
+    if settings.map_time_of_day == MapTimeOfDay::Night {
+        if !matches!(cache.0, Some(CachedArenaAssets::DefaultNight(_))) {
+            cache.0 = Some(CachedArenaAssets::DefaultNight(
+                DefaultNightArenaAssets::create(&mut meshes, &mut std_materials),
+            ));
+        }
+        if let Some(CachedArenaAssets::DefaultNight(assets)) = cache.0.as_ref() {
+            spawn_default_night_arena(&mut commands, assets);
+        }
+    } else {
+        if !matches!(cache.0, Some(CachedArenaAssets::Default(_))) {
+            cache.0 = Some(CachedArenaAssets::Default(DefaultArenaAssets::create(
+                &mut meshes,
+                &mut std_materials,
+            )));
+        }
+        if let Some(CachedArenaAssets::Default(assets)) = cache.0.as_ref() {
+            spawn_default_arena(&mut commands, assets);
+        }
     }
 }
 

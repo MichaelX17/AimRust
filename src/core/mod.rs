@@ -15,6 +15,7 @@ pub mod paths;
 pub mod raycast;
 pub mod round;
 pub mod score;
+pub mod sens_finder;
 pub mod settings;
 pub mod state;
 pub mod storage;
@@ -41,6 +42,7 @@ impl Plugin for CorePlugin {
                 input::InputPlugin,
                 hit::HitPlugin,
                 score::ScorePlugin,
+                sens_finder::SensFinderPlugin,
                 storage::StoragePlugin,
                 discord::DiscordPresencePlugin,
             ))

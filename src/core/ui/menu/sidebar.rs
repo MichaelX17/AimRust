@@ -9,6 +9,7 @@ pub const APP_LOGO_KEY: &str = "aimrust_app_logo_tex";
 pub enum NavTab {
     Dashboard,
     PlayTasks,
+    SensFinder,
     Leaderboard,
     Appearance,
     Settings,
@@ -19,9 +20,10 @@ impl NavTab {
         match self {
             Self::Dashboard => 0,
             Self::PlayTasks => 1,
-            Self::Leaderboard => 2,
-            Self::Appearance => 3,
-            Self::Settings => 4,
+            Self::SensFinder => 2,
+            Self::Leaderboard => 3,
+            Self::Appearance => 4,
+            Self::Settings => 5,
         }
     }
 }

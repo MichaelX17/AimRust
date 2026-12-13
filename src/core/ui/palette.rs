@@ -388,6 +388,13 @@ fn build_items(registry: &TaskRegistry) -> Vec<PaletteItem> {
         action: PaletteAction::GoState(AppState::TaskSelect, None),
     });
     items.push(PaletteItem {
+        icon: Icon::Sparkles,
+        title: "Adaptive Sensitivity Finder",
+        subtitle: "Find your optimal cm/360° via blinded flick, tracking & precision drills",
+        shortcut: None,
+        action: PaletteAction::GoState(AppState::SensFinderSetup, None),
+    });
+    items.push(PaletteItem {
         icon: Icon::Trophy,
         title: "Leaderboard",
         subtitle: "Personal best high scores across every task",

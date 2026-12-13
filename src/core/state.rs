@@ -14,4 +14,8 @@ pub enum AppState {
     Playing,
     Paused,
     Results,
+    SensFinderSetup,
+    SensFinderPlaying,
+    SensFinderPaused,
+    SensFinderResults,
 }

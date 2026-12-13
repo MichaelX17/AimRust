@@ -80,4 +80,15 @@ portable.ini
 /design_bible.md
 /MEMORY.md
 /RELEASE.md
-/.agents/skills/
+/.backups/
+__pycache__/
+*.pyc
+
+# Track only project-owned skills; keep 3rd-party skill packs ignored
+/.agents/skills/*
+!/.agents/skills/add-task/
+!/.agents/skills/add-ui-screen/
+!/.agents/skills/backend/
+!/.agents/skills/design/
+!/.agents/skills/structure/
+!/.agents/skills/debug/

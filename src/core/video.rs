@@ -109,8 +109,10 @@ pub fn sync_winit_power_mode(
         *settle_frames = (*settle_frames).max(4);
     }
 
-    let in_gameplay = matches!(*state.get(), AppState::Countdown | AppState::Playing)
-        || pending_restart.is_some_and(|p| p.0);
+    let in_gameplay = matches!(
+        *state.get(),
+        AppState::Countdown | AppState::Playing | AppState::SensFinderPlaying
+    ) || pending_restart.is_some_and(|p| p.0);
     let results_fading = *state.get() == AppState::Results
         && results_transition.is_some_and(|t| t.is_fading());
     let egui_animating = contexts
@@ -156,7 +158,11 @@ pub fn apply_video_settings(
     let video_changed = last_video.as_ref() != Some(&settings.video);
     let in_3d = matches!(
         *state.get(),
-        AppState::Countdown | AppState::Playing | AppState::Paused
+        AppState::Countdown
+            | AppState::Playing
+            | AppState::Paused
+            | AppState::SensFinderPlaying
+            | AppState::SensFinderPaused
     );
     let desired_msaa = if in_3d {
         settings.video.msaa.to_bevy_msaa()
@@ -204,7 +210,10 @@ pub fn limit_fps(
     settings: Res<Settings>,
     mut next_deadline: Local<Option<Instant>>,
 ) {
-    let in_gameplay = matches!(*state.get(), AppState::Countdown | AppState::Playing);
+    let in_gameplay = matches!(
+        *state.get(),
+        AppState::Countdown | AppState::Playing | AppState::SensFinderPlaying
+    );
     let menu_animated = !in_gameplay
         && !settings.video.vsync
         && (settings.appearance.background_style == BackgroundStyle::Animated

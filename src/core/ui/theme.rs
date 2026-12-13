@@ -683,15 +683,16 @@ fn render_top_nav_bar(
     let nav_items = [
         ("Overview", Icon::Dashboard, NavTab::Dashboard),
         ("Scenarios", Icon::Crosshair, NavTab::PlayTasks),
+        ("Sens Finder", Icon::Sparkles, NavTab::SensFinder),
         ("Leaderboard", Icon::Trophy, NavTab::Leaderboard),
         ("Appearance", Icon::Palette, NavTab::Appearance),
         ("Settings", Icon::Sliders, NavTab::Settings),
     ];
-    let compact_nav = width < 960.0;
+    let compact_nav = width < 1040.0;
     let pad_x = if compact_nav { 9.0 } else { 13.0 };
     let icon_space = if compact_nav { 0.0 } else { 18.0 };
     let mut tabs_total_w = 0.0;
-    let measured = std::array::from_fn::<_, 5, _>(|i| {
+    let measured = std::array::from_fn::<_, 6, _>(|i| {
         let (label, icon, tab) = nav_items[i];
         let active = active_tab == tab;
         let font = if active {
@@ -739,6 +740,11 @@ fn render_top_nav_bar(
                                 }
                             }
                             NavTab::PlayTasks => next_state.set(AppState::TaskSelect),
+                            NavTab::SensFinder => {
+                                if active_tab != NavTab::SensFinder {
+                                    next_state.set(AppState::SensFinderSetup);
+                                }
+                            }
                             NavTab::Appearance => {
                                 if active_tab != NavTab::Appearance {
                                     next_state.set(AppState::Appearance);
@@ -799,19 +805,25 @@ fn render_brand_lockup(ui: &mut egui::Ui, show_text: bool) {
         return;
     }
     ui.add_space(6.0);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.label(
-            RichText::new("AimRust")
-                .font(fonts::bold(15.5))
-                .color(pal.text),
-        );
-        ui.label(
-            RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                .font(fonts::mono(9.5))
-                .color(pal.text_subtle),
-        );
-    });
+    let title_galley = ui
+        .painter()
+        .layout_no_wrap("AimRust".to_owned(), fonts::bold(15.5), pal.text);
+    let ver_galley = ui.painter().layout_no_wrap(
+        concat!("v", env!("CARGO_PKG_VERSION")).to_owned(),
+        fonts::mono(9.5),
+        pal.text_subtle,
+    );
+    let text_w = title_galley.size().x.max(ver_galley.size().x).ceil();
+    let (text_rect, _) = ui.allocate_exact_size(vec2(text_w, 30.0), Sense::hover());
+    let total_text_h = title_galley.size().y + ver_galley.size().y;
+    let start_y = text_rect.center().y - total_text_h * 0.5;
+    let p = ui.painter_at(text_rect);
+    p.galley(pos2(text_rect.left(), start_y), title_galley, pal.text);
+    p.galley(
+        pos2(text_rect.left(), start_y + 17.5),
+        ver_galley,
+        pal.text_subtle,
+    );
 }
 
 fn nav_capsule_tab(

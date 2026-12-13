@@ -6,7 +6,7 @@ globs: "**/*.rs"
 # Rust + Bevy 0.20 cheat sheet
 
 - **Bevy `=0.20.1`**, `bevy_egui =0.43.1`, edition 2024. Do not use APIs from other versions.
-- Systems: prefer `#[derive(SystemParam)]` when a system has >4 params (see `HomeData` in `core/ui/menu.rs`).
+- Systems: prefer `#[derive(SystemParam)]` when a system has >4 params (see `HomeData` in `core/ui/menu/mod.rs`).
 - Window: `Query<&Window, With<PrimaryWindow>>`; `single()` returns `Result`.
 - Events are **messages**: use the writer type present in `src/` (verify: `MessageWriter` or `EventWriter`).
 - State: `ResMut<NextState<AppState>>`; call `.set(AppState::X)`.

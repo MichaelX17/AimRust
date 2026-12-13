@@ -23,13 +23,16 @@ impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_sound_bank)
             .add_systems(OnEnter(AppState::Countdown), warmup_audio_stream)
+            .add_systems(OnEnter(AppState::SensFinderPlaying), warmup_audio_stream)
             .add_systems(OnEnter(AppState::Menu), close_audio_stream)
             .add_systems(OnEnter(AppState::Results), close_audio_stream)
+            .add_systems(OnEnter(AppState::SensFinderSetup), close_audio_stream)
+            .add_systems(OnEnter(AppState::SensFinderResults), close_audio_stream)
             .add_systems(
                 Update,
-                play_hit_miss_sounds
-                    .in_set(GameplaySet::Feedback)
-                    .run_if(in_state(AppState::Playing)),
+                play_hit_miss_sounds.in_set(GameplaySet::Feedback).run_if(
+                    |s: Res<State<AppState>>| matches!(*s.get(), AppState::Playing | AppState::SensFinderPlaying),
+                ),
             );
     }
 }

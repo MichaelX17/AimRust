@@ -103,6 +103,30 @@ pub(super) fn build_activity(
                 None,
             )
         }
+        AppState::SensFinderSetup => (
+            "Adaptive Sensitivity Finder".to_owned(),
+            "Configuring diagnostic".to_owned(),
+            Some(session_start),
+            None,
+        ),
+        AppState::SensFinderPlaying => (
+            "Adaptive Sensitivity Finder".to_owned(),
+            "Running aiming gauntlet".to_owned(),
+            Some(session_start),
+            None,
+        ),
+        AppState::SensFinderPaused => (
+            "Adaptive Sensitivity Finder".to_owned(),
+            "Paused".to_owned(),
+            None,
+            None,
+        ),
+        AppState::SensFinderResults => (
+            "Adaptive Sensitivity Finder".to_owned(),
+            "Reviewing sensitivity report".to_owned(),
+            Some(session_start),
+            None,
+        ),
     };
 
     ActivityPayload {
