@@ -28,7 +28,6 @@ pub enum ScoringMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArenaKind {
     Default,
-    Cylinder,
     SuperFlicks,
     TenZCorridor,
     Room,

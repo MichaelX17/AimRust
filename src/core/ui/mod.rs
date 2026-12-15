@@ -4,7 +4,6 @@ use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, EguiStartupSet
 
 use crate::core::config::{AppearanceCfg, Settings};
 use crate::core::state::AppState;
-use crate::core::task_api::task_playing;
 
 pub mod animated_bg;
 pub mod appearance;
@@ -19,7 +18,6 @@ pub mod palette;
 pub mod pause;
 pub mod pause_widgets;
 pub mod results;
-pub mod sandbox_overlay;
 pub mod scope;
 pub mod sens_finder;
 pub mod settings;
@@ -78,7 +76,6 @@ impl Plugin for UiPlugin {
             .init_resource::<results::ResultsTransition>()
             .init_resource::<pause::PauseUiState>()
             .init_resource::<pause::PendingRestart>()
-            .init_resource::<sandbox_overlay::SandboxOverlayState>()
             .add_systems(
                 Startup,
                 (install_fonts_startup, sync_app_logo)
@@ -88,14 +85,9 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(AppState::Menu), menu::advance_featured_task)
             .add_systems(OnEnter(AppState::Countdown), palette::close_palette)
             .add_systems(OnEnter(AppState::Paused), pause::reset_pause_state)
-            .add_systems(OnExit(AppState::Playing), sandbox_overlay::reset_sandbox_overlay)
-            .add_systems(OnEnter(AppState::Menu), sandbox_overlay::reset_sandbox_last_event)
             .add_systems(
                 OnEnter(AppState::Results),
-                (
-                    sandbox_overlay::reset_sandbox_last_event,
-                    results::reset_results_transition,
-                ),
+                results::reset_results_transition,
             )
             .add_systems(
                 EguiPrimaryContextPass,
@@ -112,13 +104,11 @@ impl Plugin for UiPlugin {
                         .run_if(in_state(AppState::SensFinderResults)),
                     palette::palette_ui.run_if(in_menu_shell),
                     hud::hud_ui.run_if(in_gameplay_or_paused),
-                    hud::countdown_ui.run_if(in_state(AppState::Countdown)),
+                    hud::countdown_ui.run_if(crate::core::round::in_countdown),
                     sens_finder::sens_finder_hud_ui.run_if(in_state(AppState::SensFinderPlaying)),
                     sens_finder::sens_finder_pause_ui.run_if(in_state(AppState::SensFinderPaused)),
                     crosshair::crosshair_ui.run_if(in_gameplay),
                     scope::scope_ui.run_if(in_gameplay),
-                    sandbox_overlay::sandbox_debug_overlay.run_if(task_playing("sandbox")),
-                    sandbox_overlay::sandbox_settings_window.run_if(task_playing("sandbox")),
                     pause::pause_ui.run_if(in_state(AppState::Paused)),
                     results::results_ui.run_if(in_state(AppState::Results)),
                 )
@@ -132,11 +122,6 @@ impl Plugin for UiPlugin {
                     pause::handle_pending_restart.run_if(in_state(AppState::Menu)),
                     pause::esc_pause.run_if(in_state(AppState::Playing)),
                     pause::esc_resume.run_if(in_state(AppState::Paused)),
-                    (
-                        sandbox_overlay::track_sandbox_events,
-                        sandbox_overlay::toggle_sandbox_panel,
-                    )
-                        .run_if(task_playing("sandbox")),
                 ),
             );
     }
@@ -171,11 +156,11 @@ fn in_menu_shell(state: Res<State<AppState>>) -> bool {
 }
 
 fn in_gameplay(state: Res<State<AppState>>) -> bool {
-    matches!(*state.get(), AppState::Playing | AppState::Countdown | AppState::SensFinderPlaying)
+    matches!(*state.get(), AppState::Playing | AppState::Countdown | AppState::Resuming | AppState::SensFinderPlaying)
 }
 
 fn in_gameplay_or_paused(state: Res<State<AppState>>) -> bool {
-    matches!(*state.get(), AppState::Playing | AppState::Countdown | AppState::Paused)
+    matches!(*state.get(), AppState::Playing | AppState::Countdown | AppState::Resuming | AppState::Paused)
 }
 
 /// Applies the live Dark/Light theme and custom colors from `Settings.appearance`;

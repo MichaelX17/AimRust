@@ -53,7 +53,10 @@ impl Plugin for AdsPlugin {
 }
 
 fn in_gameplay(state: Res<State<AppState>>) -> bool {
-    matches!(*state.get(), AppState::Playing | AppState::Countdown)
+    matches!(
+        *state.get(),
+        AppState::Playing | AppState::Countdown | AppState::Resuming
+    )
 }
 
 /// Detects right-click in gameplay and smoothly updates ADS progress.
@@ -66,7 +69,10 @@ fn update_ads_input(
     mut ads: ResMut<AdsState>,
     mut headhunter: ResMut<crate::core::settings::HeadhunterAdsState>,
 ) {
-    let in_game = matches!(*state.get(), AppState::Playing | AppState::Countdown);
+    let in_game = matches!(
+        *state.get(),
+        AppState::Playing | AppState::Countdown | AppState::Resuming
+    );
     let hold_to_ads = settings.as_deref().map(|s| s.hold_to_ads).unwrap_or(true);
 
     if !in_game || cursor_free.0 {

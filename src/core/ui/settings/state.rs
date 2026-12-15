@@ -13,17 +13,19 @@ pub enum SettingsTab {
     Game,
     MouseAim,
     Crosshair,
+    AdsSight,
     Targets,
     Gun,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Video,
         Self::Audio,
         Self::Game,
         Self::MouseAim,
         Self::Crosshair,
+        Self::AdsSight,
         Self::Targets,
         Self::Gun,
     ];
@@ -35,6 +37,7 @@ impl SettingsTab {
             Self::Game => "Game",
             Self::MouseAim => "Mouse / Aim",
             Self::Crosshair => "Crosshair",
+            Self::AdsSight => "ADS Sight",
             Self::Targets => "Targets",
             Self::Gun => "Gun",
         }
@@ -47,8 +50,9 @@ impl SettingsTab {
             Self::Game => 2,
             Self::MouseAim => 3,
             Self::Crosshair => 4,
-            Self::Targets => 5,
-            Self::Gun => 6,
+            Self::AdsSight => 5,
+            Self::Targets => 6,
+            Self::Gun => 7,
         }
     }
 
@@ -66,6 +70,11 @@ impl SettingsTab {
                 SettingsSection::CrosshairPreview,
                 SettingsSection::CrosshairGeometry,
                 SettingsSection::CrosshairStyle,
+            ],
+            Self::AdsSight => &[
+                SettingsSection::AdsSightPreview,
+                SettingsSection::AdsSightGallery,
+                SettingsSection::AdsSightTuning,
             ],
             Self::Targets => &[
                 SettingsSection::TargetsPreview,
@@ -95,6 +104,9 @@ pub enum SettingsSection {
     CrosshairPreview,
     CrosshairGeometry,
     CrosshairStyle,
+    AdsSightPreview,
+    AdsSightGallery,
+    AdsSightTuning,
     TargetsPreview,
     TargetsAppearance,
     TargetsStroke,
@@ -117,6 +129,9 @@ impl SettingsSection {
             Self::CrosshairPreview => "Live Preview",
             Self::CrosshairGeometry => "Geometry",
             Self::CrosshairStyle => "Style & Color",
+            Self::AdsSightPreview => "Live Optic Display",
+            Self::AdsSightGallery => "Valorant ADS Sights",
+            Self::AdsSightTuning => "Scale, Opacity, Shadow & Tint",
             Self::TargetsPreview => "Target Preview",
             Self::TargetsAppearance => "Color, Texture & Opacity",
             Self::TargetsStroke => "Stroke & Outline",
@@ -159,6 +174,7 @@ pub struct SettingsUiState {
     pub open_dropdown: Option<egui::Id>,
     pub dropdown_opened_this_frame: bool,
     pub crosshair_backdrop: CrosshairBackdrop,
+    pub ads_backdrop: CrosshairBackdrop,
 }
 
 impl Default for SettingsUiState {
@@ -172,6 +188,7 @@ impl Default for SettingsUiState {
             open_dropdown: None,
             dropdown_opened_this_frame: false,
             crosshair_backdrop: CrosshairBackdrop::Dark,
+            ads_backdrop: CrosshairBackdrop::Dark,
         }
     }
 }
@@ -227,112 +244,58 @@ impl SettingsUiState {
 
 /// Counts how many individual settings differ between `draft` and `committed`.
 pub fn count_changed_settings(draft: &Settings, committed: &Settings) -> usize {
-    let mut n = 0;
-    if (draft.sens - committed.sens).abs() > 1e-4 {
-        n += 1;
-    }
-    if (draft.fov_h - committed.fov_h).abs() > 1e-3 {
-        n += 1;
-    }
-    if draft.video.window_mode != committed.video.window_mode {
-        n += 1;
-    }
-    if draft.video.vsync != committed.video.vsync {
-        n += 1;
-    }
-    if draft.video.fps_cap != committed.video.fps_cap {
-        n += 1;
-    }
-    if draft.video.msaa != committed.video.msaa {
-        n += 1;
-    }
-    if draft.audio.enabled != committed.audio.enabled {
-        n += 1;
-    }
-    if draft.audio.volume != committed.audio.volume {
-        n += 1;
-    }
-    if draft.show_gun != committed.show_gun {
-        n += 1;
-    }
-    if draft.hold_to_ads != committed.hold_to_ads {
-        n += 1;
-    }
-    if draft.recoil_enabled != committed.recoil_enabled {
-        n += 1;
-    }
-    if draft.camera_shake_enabled != committed.camera_shake_enabled {
-        n += 1;
-    }
-    if draft.crosshair.style != committed.crosshair.style {
-        n += 1;
-    }
-    if (draft.crosshair.size - committed.crosshair.size).abs() > 1e-3 {
-        n += 1;
-    }
-    if (draft.crosshair.thickness - committed.crosshair.thickness).abs() > 1e-3 {
-        n += 1;
-    }
-    if (draft.crosshair.gap - committed.crosshair.gap).abs() > 1e-3 {
-        n += 1;
-    }
-    if draft.crosshair.color != committed.crosshair.color {
-        n += 1;
-    }
-    if draft.crosshair.outline != committed.crosshair.outline {
-        n += 1;
-    }
-    if draft.colors.floor != committed.colors.floor {
-        n += 1;
-    }
-    if draft.colors.ceiling != committed.colors.ceiling {
-        n += 1;
-    }
-    if draft.colors.walls != committed.colors.walls {
-        n += 1;
-    }
-    if draft.colors.target != committed.colors.target {
-        n += 1;
-    }
-    if draft.target.texture != committed.target.texture {
-        n += 1;
-    }
-    if (draft.target.opacity - committed.target.opacity).abs() > 1e-3 {
-        n += 1;
-    }
-    if draft.target.stroke != committed.target.stroke {
-        n += 1;
-    }
-    if draft.target.stroke_color != committed.target.stroke_color {
-        n += 1;
-    }
-    if draft.target.outer_glow != committed.target.outer_glow {
-        n += 1;
-    }
-    if draft.target.glow_color != committed.target.glow_color {
-        n += 1;
-    }
-    if draft.appearance.accent != committed.appearance.accent {
-        n += 1;
-    }
-    if draft.gun.hand != committed.gun.hand {
-        n += 1;
-    }
-    if (draft.gun.offset_x - committed.gun.offset_x).abs() > 1e-4 {
-        n += 1;
-    }
-    if (draft.gun.offset_y - committed.gun.offset_y).abs() > 1e-4 {
-        n += 1;
-    }
-    if (draft.gun.opacity - committed.gun.opacity).abs() > 1e-3 {
-        n += 1;
-    }
-    if draft.gun.use_custom_color != committed.gun.use_custom_color
-        || (draft.gun.use_custom_color && draft.gun.color != committed.gun.color)
-    {
-        n += 1;
-    }
-    n
+    [
+        (draft.sens - committed.sens).abs() > 1e-4,
+        draft.sens_game != committed.sens_game,
+        (draft.mouse_dpi - committed.mouse_dpi).abs() > 0.5,
+        (draft.fov_h - committed.fov_h).abs() > 1e-3,
+        draft.video.window_mode != committed.video.window_mode,
+        draft.video.vsync != committed.video.vsync,
+        draft.video.fps_cap != committed.video.fps_cap,
+        draft.video.msaa != committed.video.msaa,
+        draft.audio.enabled != committed.audio.enabled,
+        draft.audio.volume != committed.audio.volume,
+        draft.show_gun != committed.show_gun,
+        draft.hold_to_ads != committed.hold_to_ads,
+        draft.recoil_enabled != committed.recoil_enabled,
+        draft.camera_shake_enabled != committed.camera_shake_enabled,
+        draft.crosshair.style != committed.crosshair.style,
+        (draft.crosshair.size - committed.crosshair.size).abs() > 1e-3,
+        (draft.crosshair.thickness - committed.crosshair.thickness).abs() > 1e-3,
+        (draft.crosshair.gap - committed.crosshair.gap).abs() > 1e-3,
+        draft.crosshair.color != committed.crosshair.color,
+        draft.crosshair.outline != committed.crosshair.outline,
+        draft.colors.floor != committed.colors.floor,
+        draft.colors.ceiling != committed.colors.ceiling,
+        draft.colors.walls != committed.colors.walls,
+        draft.colors.target != committed.colors.target,
+        draft.target.texture != committed.target.texture,
+        (draft.target.opacity - committed.target.opacity).abs() > 1e-3,
+        draft.target.stroke != committed.target.stroke,
+        draft.target.stroke_color != committed.target.stroke_color,
+        draft.target.outer_glow != committed.target.outer_glow,
+        draft.target.glow_color != committed.target.glow_color,
+        draft.appearance.accent != committed.appearance.accent,
+        draft.gun.hand != committed.gun.hand,
+        (draft.gun.offset_x - committed.gun.offset_x).abs() > 1e-4,
+        (draft.gun.offset_y - committed.gun.offset_y).abs() > 1e-4,
+        (draft.gun.opacity - committed.gun.opacity).abs() > 1e-3,
+        draft.gun.use_custom_color != committed.gun.use_custom_color
+            || (draft.gun.use_custom_color && draft.gun.color != committed.gun.color),
+        draft.ads_sight.style != committed.ads_sight.style,
+        (draft.ads_sight.scale - committed.ads_sight.scale).abs() > 1e-3,
+        (draft.ads_sight.opacity - committed.ads_sight.opacity).abs() > 1e-3,
+        draft.ads_sight.drop_shadow != committed.ads_sight.drop_shadow,
+        draft.ads_sight.drop_shadow
+            && (draft.ads_sight.drop_shadow_opacity - committed.ads_sight.drop_shadow_opacity)
+                .abs()
+                > 1e-3,
+        draft.ads_sight.use_custom_color != committed.ads_sight.use_custom_color,
+        draft.ads_sight.use_custom_color && draft.ads_sight.color != committed.ads_sight.color,
+    ]
+    .into_iter()
+    .filter(|&changed| changed)
+    .count()
 }
 
 #[cfg(test)]

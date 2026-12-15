@@ -65,6 +65,31 @@ impl GameId {
     pub const fn name(self) -> &'static str {
         self.profile().name
     }
+
+    /// Sensitivity slider bounds appropriate for this game's yaw scale.
+    pub const fn sens_range(self) -> std::ops::RangeInclusive<f32> {
+        match self {
+            GameId::Valorant => 0.03..=3.15,
+            GameId::Cs2 | GameId::ApexLegends => 0.10..=10.0,
+        }
+    }
+
+    /// Decimal precision typically used for this game's sensitivity value.
+    pub const fn sens_decimals(self) -> usize {
+        match self {
+            GameId::Valorant => 3,
+            GameId::Cs2 | GameId::ApexLegends => 2,
+        }
+    }
+
+    /// Concise yaw-scale hint for the Settings UI.
+    pub const fn yaw_hint(self) -> &'static str {
+        match self {
+            GameId::Valorant => "yaw 0.070 · 3.18x CS2",
+            GameId::Cs2 => "m_yaw 0.022",
+            GameId::ApexLegends => "Source yaw 0.022",
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -105,11 +130,24 @@ pub fn internal_sens_from_cm360(dpi: f32, cm360: f32) -> f32 {
 }
 
 /// Computes physical `cm/360°` from AimRust's internal sensitivity at `dpi`.
-#[allow(dead_code)]
 pub fn cm_per_360_from_internal(dpi: f32, internal_sens: f32) -> f32 {
     let dpi = dpi.max(50.0);
     let sens = internal_sens.max(0.0001);
     (CM_PER_INCH * 360.0) / (dpi * sens * BASE_DEG_PER_COUNT)
+}
+
+/// Converts AimRust's internal (0.022 yaw) sensitivity to an equivalent in-game sensitivity.
+pub fn game_sens_from_internal(internal_sens: f32, game: GameId) -> f32 {
+    let sens = internal_sens.max(0.0001);
+    let yaw = game.profile().yaw_deg_per_count;
+    sens * (BASE_DEG_PER_COUNT / yaw)
+}
+
+/// Converts an in-game sensitivity to AimRust's internal (0.022 yaw) sensitivity.
+pub fn internal_sens_from_game(game_sens: f32, game: GameId) -> f32 {
+    let sens = game_sens.max(0.0001);
+    let yaw = game.profile().yaw_deg_per_count;
+    sens * (yaw / BASE_DEG_PER_COUNT)
 }
 
 /// Effective DPI (`DPI * game_sens`).
@@ -155,5 +193,19 @@ mod tests {
         let internal = internal_sens_from_cm360(1600.0, cm);
         let check = cm_per_360_from_internal(1600.0, internal);
         assert!((cm - check).abs() < 0.01);
+    }
+
+    #[test]
+    fn direct_game_internal_roundtrip_preserves_cm360() {
+        for game in GameId::ALL {
+            let game_sens = game.profile().default_sens;
+            let internal = internal_sens_from_game(game_sens, game);
+            let back = game_sens_from_internal(internal, game);
+            assert!((back - game_sens).abs() < 1e-4, "{game:?}: got {back}");
+
+            let cm_game = cm_per_360(800.0, game_sens, game);
+            let cm_internal = cm_per_360_from_internal(800.0, internal);
+            assert!((cm_game - cm_internal).abs() < 0.01, "{game:?}: {cm_game} vs {cm_internal}");
+        }
     }
 }

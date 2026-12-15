@@ -11,6 +11,7 @@ pub enum AppState {
     TaskSelect,
     TimeSelect,
     Countdown,
+    Resuming,
     Playing,
     Paused,
     Results,

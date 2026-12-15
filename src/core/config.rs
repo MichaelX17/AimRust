@@ -2,6 +2,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub use crate::core::ads_sight::{AdsSightCfg, AdsSightStyle};
+pub use crate::core::sens_finder::game_profiles::GameId;
 use crate::core::paths;
 
 const CONFIG_FILE: &str = "settings.toml";
@@ -11,6 +13,8 @@ const SAVE_DEBOUNCE_SECS: f32 = 0.5;
 #[serde(default)]
 pub struct Settings {
     pub sens: f32,
+    pub sens_game: GameId,
+    pub mouse_dpi: f32,
     pub fov_h: f32,
     pub crosshair: CrosshairCfg,
     pub colors: ColorsCfg,
@@ -19,6 +23,7 @@ pub struct Settings {
     pub audio: AudioCfg,
     pub target: TargetCfg,
     pub gun: GunCfg,
+    pub ads_sight: AdsSightCfg,
     pub show_gun: bool,
     pub hold_to_ads: bool,
     pub recoil_enabled: bool,
@@ -31,6 +36,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             sens: 1.0,
+            sens_game: GameId::Cs2,
+            mouse_dpi: 800.0,
             fov_h: 103.0,
             crosshair: CrosshairCfg::default(),
             colors: ColorsCfg::default(),
@@ -39,6 +46,7 @@ impl Default for Settings {
             audio: AudioCfg::default(),
             target: TargetCfg::default(),
             gun: GunCfg::default(),
+            ads_sight: AdsSightCfg::default(),
             show_gun: true,
             hold_to_ads: true,
             recoil_enabled: true,
@@ -508,17 +516,11 @@ pub fn save_settings(settings: &Settings) {
 }
 
 /// Saves 0.5 s after the `Settings` resource last changed.
-pub fn autosave_settings(
-    settings: Res<Settings>,
-    time: Res<Time>,
-    mut pending: Local<Option<Timer>>,
-) {
+pub fn autosave_settings(settings: Res<Settings>, time: Res<Time>, mut pending: Local<Option<Timer>>) {
     if settings.is_changed() {
         *pending = Some(Timer::from_seconds(SAVE_DEBOUNCE_SECS, TimerMode::Once));
     }
-    let Some(timer) = pending.as_mut() else {
-        return;
-    };
+    let Some(timer) = pending.as_mut() else { return; };
     timer.tick(time.delta());
     if timer.just_finished() {
         save_settings(&settings);
@@ -532,23 +534,21 @@ mod tests {
 
     #[test]
     fn settings_toml_roundtrip_and_backward_compat() {
-        let s = Settings {
-            doa_mode_enabled: true,
-            sens: 1.75,
-            ..Settings::default()
-        };
+        let s = Settings { doa_mode_enabled: true, sens: 1.75, ..Settings::default() };
         let encoded = toml::to_string_pretty(&s).expect("serialize settings");
         let decoded: Settings = toml::from_str(&encoded).expect("deserialize settings");
         assert_eq!(decoded, s);
 
-        // Older settings.toml missing `doa_mode_enabled`, `appearance`, `target`, `gun`, and `video.msaa` must default cleanly
+        // Older settings.toml missing newer fields must default cleanly
         let legacy: Settings = toml::from_str("sens = 2.0\nfov_h = 90.0\n").expect("legacy parse");
         assert!(!legacy.doa_mode_enabled);
         assert_eq!(legacy.sens, 2.0);
+        assert_eq!((legacy.sens_game, legacy.mouse_dpi), (GameId::Cs2, 800.0));
         assert_eq!(legacy.video.msaa, MsaaMode::Sample4);
         assert_eq!(legacy.appearance, AppearanceCfg::default());
         assert_eq!(legacy.target, TargetCfg::default());
         assert_eq!(legacy.gun, GunCfg::default());
+        assert_eq!(legacy.ads_sight, AdsSightCfg::default());
         assert_eq!(legacy.map_time_of_day, MapTimeOfDay::Day);
     }
 }

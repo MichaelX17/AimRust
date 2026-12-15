@@ -90,7 +90,7 @@ fn sync_cursor(
     let calib_capturing = calib.as_ref().is_some_and(|c| c.capturing);
     let in_game = matches!(
         *state.get(),
-        AppState::Countdown | AppState::Playing | AppState::SensFinderPlaying
+        AppState::Countdown | AppState::Resuming | AppState::Playing | AppState::SensFinderPlaying
     ) || calib_capturing;
     if state.is_changed() || calib_changed {
         cursor_free.0 = !in_game;

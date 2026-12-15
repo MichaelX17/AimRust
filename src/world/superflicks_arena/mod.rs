@@ -9,6 +9,7 @@
 
 mod atrium;
 mod chambers;
+mod cylinder_mesh;
 pub mod meshes;
 
 use bevy::prelude::*;

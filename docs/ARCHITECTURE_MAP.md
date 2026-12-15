@@ -1,46 +1,50 @@
 # AimRust — Architecture Map
 
-> High-signal map of the codebase. Use this to jump straight to the right module instead of broad directory scans.
+> High-signal map of the codebase. Use this to jump straight to the right module instead of broad directory scans. `scripts/dev/sync-check.mjs` checks `src/` against this map for unmapped files.
 
 ## Top-Level Layout
 ```text
 src/
 ├── main.rs            # App bootstrap: WindowPlugin (Wayland/X11 app ID), CorePlugin, PropsPlugin, TasksPlugin
-├── core/              # Engine core, state machine, TOML persistence, audio, input, Discord IPC, egui UI
-│   ├── discord/       # Zero-dep Discord Rich Presence IPC client
-│   └── ui/            # ALL UI (strictly egui; zero bevy_ui anywhere in repo)
-├── props/             # 3D entity builders: targets.rs, gun.rs, environment.rs
+├── core/              # Engine core, state machine, TOML persistence, audio, input, sens_finder, Discord IPC, egui UI
+├── props/             # 3D entity builders (targets, target_glow, gun, environment, particles)
 ├── tasks/             # 14 self-contained aim task modules + _template + mod.rs (register_tasks!)
-└── world/             # 3D arena builders (default, cylinder, graybox, open_horizon, superflicks, tenz_corridor, ...)
+└── world/             # 3D arena builders (default, night, cylinder, open_horizon, tenz_corridor, superflicks)
 ```
 
 ## Core Subsystems (`src/core/`)
-- **State & Lifecycle:** `state.rs` (`AppState`, `TaskState`), `round.rs` (countdown/timer), `score.rs` (hit/miss tracking).
-- **Task Contract:** `task_api.rs` (`TaskRegistry`, `TaskInfo`, `SelectedTask`, `task_playing`), `hit.rs`, `hit_zone.rs` (raycasting & `HitMessage` / `MissMessage` — Bevy 0.20 messages, not events).
-- **Camera & Controls:** `camera.rs`, `input.rs`, `ads.rs`, `settings.rs` (runtime `HeadhunterAdsState` only — **not** persistence), `video.rs`, `crosshair.rs`.
-- **Audio:** `audio.rs` (307 LOC), `audio_worker.rs` (374 LOC) — PCM16 hit/miss synthesis & playback.
-- **Arena & HUD Wrappers:** `arena.rs`, `hud.rs`.
+- **Entry & Lifecycle:** `src/main.rs`, `src/core/mod.rs`, `src/core/state.rs` (`AppState`, `TaskState`), `src/core/round.rs` (countdown/timer), `src/core/score.rs` (hit/miss tracking).
+- **Task Contract & Raycasting:** `src/core/task_api.rs` (`TaskRegistry`, `TaskInfo`, `SelectedTask`, `task_playing`), `src/core/hit.rs`, `src/core/hit_zone.rs`, `src/core/raycast.rs` (`TargetHit`, `Miss`, `TargetExpired` — Bevy 0.20 messages, not events).
+- **Camera, Controls & Arena:** `src/core/camera.rs`, `src/core/input.rs`, `src/core/ads.rs`, `src/core/ads_sight.rs`, `src/core/settings.rs` (runtime `HeadhunterAdsState` only — not persistence), `src/core/video.rs`, `src/core/arena.rs`.
+- **Audio:** `src/core/audio.rs`, `src/core/audio_worker.rs` — PCM16 hit/miss synthesis & background worker playback.
+- **Adaptive Sensitivity Finder:** `src/core/sens_finder/` — drills, metrics, aggregation, scoring, optimizer, game profiles, calibration, insights, history, and types.
+- **Discord IPC:** `src/core/discord/` — zero-dependency Discord Rich Presence IPC client (`DiscordIpcPlugin`).
 
 ## Persistence & Config Layer (Local TOML — No SQL DB)
 - **`src/core/paths.rs`**: `OnceLock`-cached config directory resolution. Portable mode activates if `portable.ini`, `portable.txt` (case-insensitive), or `AimRust.config/` exists beside `$APPIMAGE`, `$OWD`, CWD, or the executable; otherwise falls back to `dirs::config_dir()/AimRust/`.
 - **`src/core/config.rs`**: `settings.toml` (`Settings`: `CrosshairCfg`, `ColorsCfg`, `AppearanceCfg`, `VideoCfg`, `AudioCfg`, `TargetCfg`, `GunCfg`, gameplay flags). Debounced 0.5s autosave; atomic write via `.toml.tmp` + rename.
 - **`src/core/storage.rs`**: `scores.toml` (`Scores { tasks: BTreeMap<String, TaskScores> }`: `recent` capped at 28, `best` keyed by duration string; skips DOA failures).
-- **Schema Evolution:** No explicit version number. Backward/forward compatibility relies on `#[serde(default)]` on all persisted structs. Corrupt TOML files are backed up to `*.toml.bak` and reset to defaults.
+- **Schema Evolution:** Backward/forward compatibility relies on `#[serde(default)]` on persisted structs. Corrupt TOML files are backed up to `*.toml.bak` and reset to defaults.
 
-## UI Architecture (`src/core/ui/`)
+## UI Architecture (Strictly `bevy_egui`)
 - **Strict Boundary:** All UI is `bevy_egui = "=0.43.1"`. Never use `bevy_ui`, `Node`, or `Text2d`, and never import `egui` inside `src/tasks/` or `src/world/`.
-- **Dynamic Design Tokens (v0.1.2+):**
-  - `theme_palette.rs` — `UiPalette` derived from `AppearanceCfg` (dark/light, custom canvas/surface, radii, borders, specular rims, `BackgroundStyle`), cached via `theme_palette::current()`.
-  - `theme.rs` — egui style application and shared chrome helpers.
-  - `widgets.rs` — accessor functions (`widgets::surface()`, `widgets::text()`, `widgets::border()`, etc.) and reusable widgets (`page`, `page_inner`, `fixed_card`, `primary_button`, `ghost_button`, etc.).
-- **Screens & Submodules:** `menu/` (14 files), `settings/` (15 files, incl. `panorama.rs`, `gun.rs`, `sections.rs`), `appearance/` (4 files), `results/` (7 files), `task_select/` (2 files), plus `hud.rs`, `pause.rs`, `exit_modal.rs`, `palette.rs` (command palette), `animated_bg.rs`, `time_select.rs`.
-- **Shader Fix:** `src/core/ui/mod.rs` replaces `EGUI_SHADER_HANDLE` with `egui_premul_linear.wesl` to fix premultiplied sRGB→linear edge darkening on light surfaces.
+- **Core UI & Dynamic Design Tokens:**
+  - `src/core/ui/mod.rs` — UI plugin wiring + `egui_premul_linear.wesl` premultiplied shader fix.
+  - `src/core/ui/theme_palette.rs` — `UiPalette` derived from `AppearanceCfg`, cached via `theme_palette::current()`.
+  - `src/core/ui/theme.rs`, `src/core/ui/widgets.rs`, `src/core/ui/fonts.rs`, `src/core/ui/icons.rs`.
+  - Overlays & controls: `src/core/ui/hud.rs`, `src/core/ui/pause.rs`, `src/core/ui/pause_widgets.rs`, `src/core/ui/exit_modal.rs`, `src/core/ui/palette.rs`, `src/core/ui/animated_bg.rs`, `src/core/ui/time_select.rs`, `src/core/ui/time_select_toggles.rs`, `src/core/ui/crosshair.rs`, `src/core/ui/crosshair_preview.rs`, `src/core/ui/scope/`, `src/core/ui/sandbox_overlay.rs`.
+- **Screen Submodules:** `src/core/ui/menu/`, `src/core/ui/settings/`, `src/core/ui/appearance/`, `src/core/ui/results/`, `src/core/ui/task_select/`, `src/core/ui/sens_finder/`.
 
-## Tasks (`src/tasks/`)
-- Registered in one place via `register_tasks!(...)` in `src/tasks/mod.rs`.
-- Each task lives in `src/tasks/<name>/mod.rs` (with optional helper submodules) exporting `INFO: TaskInfo` and `pub fn plugin() -> impl Plugin`.
-- Strict isolation: no cross-task imports; tasks read `Settings` read-only and never draw egui directly. Full guide: `docs/ADDING_A_TASK.md`.
+## 3D Props & Arenas
+- **Props:** `src/props/mod.rs`, `src/props/targets.rs`, `src/props/target_glow.rs`, `src/props/gun.rs`, `src/props/environment.rs`, `src/props/particles.rs`.
+- **Worlds:** `src/world/mod.rs`, `src/world/default_arena.rs`, `src/world/default_arena_night.rs`, `src/world/cylinder_arena.rs`, `src/world/open_horizon_arena.rs`, `src/world/tenz_corridor_arena.rs`, `src/world/superflicks_arena/`.
 
-## Packaging & Release
-- **Linux AppImage:** `packaging/build-appimage.sh` reads version from `Cargo.toml`, builds `--release`, stages binary + selective runtime assets (`assets/models/pistol.glb`, `assets/audio/`, `assets/LICENSES.md`), installs desktop/metainfo/hub files, and outputs `dist/AimRust-<ver>-<arch>.AppImage` + `.sha256`.
-- **Windows:** `build_windows.sh` runs `cargo xwin build --target x86_64-pc-windows-msvc --release`; `assets/` must ship alongside `AimRust.exe`. See `CROSS_COMPILE.md`.
+## Tasks (`src/tasks/mod.rs`)
+Registered in one place via `register_tasks!(...)`. Strict isolation: no cross-task imports; tasks read `Settings` read-only and never draw egui directly (see `docs/ADDING_A_TASK.md`).
+- `src/tasks/sandbox/`, `src/tasks/gridshot/`, `src/tasks/sixshot/`, `src/tasks/spidershot/`, `src/tasks/tracking_follow/`, `src/tasks/tracking_shoot/`, `src/tasks/flick/`, `src/tasks/peek_exercise/`, `src/tasks/cylinder_micro/`, `src/tasks/multishot_ultimate/`, `src/tasks/micro_adjust/`, `src/tasks/superflicks/`, `src/tasks/vct_tenz/`, `src/tasks/headshot_precision/`.
+
+## Tooling, CI & Release Automation
+- **Cross-chat sync:** `scripts/dev/sync-check.mjs` (upstream, tags, dirty tree, `.git/ai-sync-checkpoint.json`, architecture map drift).
+- **Release CLI:** `scripts/release/release-tool.mjs` (`next`, `bump`, `notes`, `prepare`, `publish`, `checksum`, `verify`). See `PUBLISH.md`.
+- **GitHub Actions:** `.github/workflows/ci.yml` (push/PR gates) and `.github/workflows/release.yml` (Linux AppImage + Windows `.zip` builds & GitHub Release publish on `v*` tags).
+- **Local Packaging:** `packaging/build-appimage.sh` (Linux AppImage) and `build_windows.sh` (`cargo-xwin` Windows cross-compile; see `CROSS_COMPILE.md`).

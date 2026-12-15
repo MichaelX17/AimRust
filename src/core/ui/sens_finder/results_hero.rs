@@ -161,16 +161,19 @@ fn render_copy_and_apply_row(
             }
         } else {
             let new_internal = internal_sens_from_cm360(report.dpi, report.recommended_cm360);
+            let short = view_game.profile().short_name;
             if theme::pill_action(
                 ui,
                 Some(Icon::Check),
-                &format!("Confirm ({new_internal:.3})"),
+                &format!("Confirm ({short} {view_sens:.3})"),
                 theme::ButtonTone::Primary,
                 32.0,
             )
             .clicked()
             {
                 settings.sens = new_internal;
+                settings.sens_game = view_game;
+                settings.mouse_dpi = report.dpi;
                 local.confirm_apply = false;
                 local.applied_notice = true;
             }

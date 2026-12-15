@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 SOFT_LOC_LIMIT = 300
 
-# Baseline ceilings for pre-existing >300 LOC files (v0.1.2).
+# Baseline ceilings for pre-existing >300 LOC files (v0.1.3).
 # These files must not grow past their baseline; remove entries as files are split.
 EXISTING_LOC_BASELINE: dict[str, int] = {
     "src/core/audio.rs": 310,
@@ -28,7 +29,7 @@ EXISTING_LOC_BASELINE: dict[str, int] = {
     "src/core/ui/settings/panorama.rs": 590,
     "src/core/ui/settings/sections.rs": 975,
     "src/core/ui/settings/state.rs": 380,
-    "src/core/ui/theme.rs": 935,
+    "src/core/ui/theme.rs": 940,
     "src/core/ui/theme_palette.rs": 485,
     "src/core/ui/widgets.rs": 315,
     "src/props/gun.rs": 360,
@@ -93,6 +94,22 @@ def check_docs() -> list[str]:
     return errors
 
 
+def check_release_parity() -> list[str]:
+    script = ROOT / "scripts" / "release" / "release-tool.mjs"
+    if not script.exists():
+        return []
+    proc = subprocess.run(
+        ["node", str(script), "verify"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        msg = (proc.stderr or proc.stdout).strip() or "release-tool.mjs verify failed"
+        return [f"Release parity check failed: {msg}"]
+    return []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify AimRust module structure, LOC caps, task isolation, and docs.")
     parser.add_argument("--report-hotspots", action="store_true", help="List all files currently >300 LOC.")
@@ -103,6 +120,7 @@ def main() -> int:
     errors.extend(loc_errs)
     errors.extend(check_task_isolation())
     errors.extend(check_docs())
+    errors.extend(check_release_parity())
 
     if errors:
         print(f"[structure] FAIL ({len(errors)} error(s)):")

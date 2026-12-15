@@ -1,22 +1,21 @@
 //! Categorized Panorama settings sections, unified search filtering,
 //! and the panoramic live crosshair preview viewport.
 
-use bevy_egui::egui::{
-    self, Align, Align2, Color32, CornerRadius, Id, Layout, Rect, RichText, Sense, Stroke,
-    StrokeKind, pos2, vec2,
-};
+use bevy_egui::egui::{self, RichText, Sense};
 
-use crate::core::config::{CrosshairCfg, CrosshairStyle, MsaaMode, Settings, WindowMode};
-use crate::core::ui::crosshair::draw_crosshair;
+use crate::core::config::{CrosshairStyle, MsaaMode, Settings, WindowMode};
 use crate::core::ui::icons::{self, Icon};
 use crate::core::ui::{fonts, theme};
 
+use super::ads_sight;
+use super::aim;
+use super::crosshair::render_crosshair_stage;
 use super::gun;
 use super::panorama::{
     panorama_color_row, panorama_dropdown_row, panorama_slider_f32_row, panorama_slider_u32_row,
     panorama_toggle_row, section_heading,
 };
-use super::state::{CrosshairBackdrop, SettingsSection, SettingsTab, SettingsUiState};
+use super::state::{SettingsSection, SettingsTab, SettingsUiState};
 use super::targets;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +40,9 @@ pub enum SettingItem {
     // Game — Interface
     UiAccent,
     // Mouse / Aim
+    SensGame,
     Sensitivity,
+    MouseDpi,
     FovH,
     // Crosshair — Geometry
     CrosshairSize,
@@ -51,6 +52,14 @@ pub enum SettingItem {
     CrosshairStyle,
     CrosshairColor,
     CrosshairOutline,
+    // ADS Sight
+    AdsSightStyle,
+    AdsSightScale,
+    AdsSightOpacity,
+    AdsSightDropShadow,
+    AdsSightDropShadowOpacity,
+    AdsSightCustomColor,
+    AdsSightColor,
     // Targets — Surface & Opacity
     TargetColorPresets,
     TargetColor,
@@ -74,7 +83,7 @@ pub enum SettingItem {
 }
 
 impl SettingItem {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 45] = [
         Self::WindowMode,
         Self::VSync,
         Self::FpsCap,
@@ -88,7 +97,9 @@ impl SettingItem {
         Self::CeilingColor,
         Self::WallsColor,
         Self::UiAccent,
+        Self::SensGame,
         Self::Sensitivity,
+        Self::MouseDpi,
         Self::FovH,
         Self::CrosshairSize,
         Self::CrosshairThickness,
@@ -96,6 +107,13 @@ impl SettingItem {
         Self::CrosshairStyle,
         Self::CrosshairColor,
         Self::CrosshairOutline,
+        Self::AdsSightStyle,
+        Self::AdsSightScale,
+        Self::AdsSightOpacity,
+        Self::AdsSightDropShadow,
+        Self::AdsSightDropShadowOpacity,
+        Self::AdsSightCustomColor,
+        Self::AdsSightColor,
         Self::TargetColorPresets,
         Self::TargetColor,
         Self::TargetTexture,
@@ -123,13 +141,22 @@ impl SettingItem {
                 SettingsSection::GameEnvironment
             }
             Self::UiAccent => SettingsSection::GameUi,
-            Self::Sensitivity | Self::FovH => SettingsSection::AimSensitivity,
+            Self::SensGame | Self::Sensitivity | Self::MouseDpi | Self::FovH => {
+                SettingsSection::AimSensitivity
+            }
             Self::CrosshairSize | Self::CrosshairThickness | Self::CrosshairGap => {
                 SettingsSection::CrosshairGeometry
             }
             Self::CrosshairStyle | Self::CrosshairColor | Self::CrosshairOutline => {
                 SettingsSection::CrosshairStyle
             }
+            Self::AdsSightStyle => SettingsSection::AdsSightGallery,
+            Self::AdsSightScale
+            | Self::AdsSightOpacity
+            | Self::AdsSightDropShadow
+            | Self::AdsSightDropShadowOpacity
+            | Self::AdsSightCustomColor
+            | Self::AdsSightColor => SettingsSection::AdsSightTuning,
             Self::TargetColorPresets
             | Self::TargetColor
             | Self::TargetTexture
@@ -168,14 +195,23 @@ impl SettingItem {
             Self::TargetOuterGlow => "target outer glow halo outline rim aura neon enable toggle",
             Self::TargetGlowColor => "target glow color halo aura outline rgb",
             Self::UiAccent => "ui accent color theme highlight interface",
-            Self::Sensitivity => "mouse sensitivity sens aim dpi speed",
-            Self::FovH => "fov horizontal field of view camera aim",
+            Self::SensGame => "game mode profile cs cs2 counter strike valorant apex yaw multiplier",
+            Self::Sensitivity => "mouse sensitivity sens aim dpi speed cs2 valorant apex",
+            Self::MouseDpi => "mouse dpi sensor cpi edpi cm360 aim",
+            Self::FovH => "fov horizontal field of view camera aim cs2 valorant apex",
             Self::CrosshairSize => "crosshair size length scale reticle",
             Self::CrosshairThickness => "crosshair thickness width stroke reticle",
             Self::CrosshairGap => "crosshair gap center space spread reticle",
             Self::CrosshairStyle => "crosshair style dot cross circle t shape reticle",
             Self::CrosshairColor => "crosshair color tint reticle",
             Self::CrosshairOutline => "crosshair outline border shadow contrast reticle",
+            Self::AdsSightStyle => "ads sight scope optic valorant chamber prime reaver ion kuronami oni araxys rgx neptune spectrum mystbloom singularity chronovoid recon",
+            Self::AdsSightScale => "ads sight scope optic scale size zoom",
+            Self::AdsSightOpacity => "ads sight scope optic alpha transparency fade",
+            Self::AdsSightDropShadow => "ads sight scope optic drop shadow outline contrast white background",
+            Self::AdsSightDropShadowOpacity => "ads sight scope optic drop shadow alpha strength contrast",
+            Self::AdsSightCustomColor => "ads sight scope optic custom color tint override",
+            Self::AdsSightColor => "ads sight scope optic custom color rgb tint",
             Self::ShowGun => "show gun weapon viewmodel hide pistol gameplay",
             Self::GunHand => "gun hand side left right viewmodel pistol weapon mirror",
             Self::GunOffsetX => "gun position x horizontal offset viewmodel pistol weapon",
@@ -208,31 +244,30 @@ pub fn render_settings_body(
 
     let tab = state.active_tab;
     let sections = tab.sections();
-    for (idx, &sec) in sections.iter().enumerate() {
-        if sec == SettingsSection::TargetsPreview {
-            ui.add_space(6.0);
-            targets::render_target_preview_stage(
-                ui,
-                state.draft.colors.target,
-                &state.draft.target,
-            );
+    let mut visible_idx = 0usize;
+    for &sec in sections {
+        // Preview stages are pinned above the scroll area so they stay visible while scrolling.
+        if matches!(
+            sec,
+            SettingsSection::CrosshairPreview
+                | SettingsSection::AdsSightPreview
+                | SettingsSection::TargetsPreview
+                | SettingsSection::GunPreview
+        ) {
             continue;
         }
-        if sec == SettingsSection::GunPreview {
-            ui.add_space(6.0);
-            gun::render_gun_preview_stage(ui, state.draft.show_gun, &mut state.draft.gun);
-            continue;
-        }
-        section_heading(ui, sec.label(), idx == 0);
-        if sec == SettingsSection::CrosshairPreview {
-            render_crosshair_stage(ui, &state.draft.crosshair, &mut state.crosshair_backdrop);
-        } else {
-            for item in SettingItem::ALL {
-                if item.section() == sec {
-                    render_item(ui, item, state, committed);
-                }
+        section_heading(ui, sec.label(), visible_idx == 0);
+        visible_idx += 1;
+        for item in SettingItem::ALL {
+            if item.section() == sec {
+                render_item(ui, item, state, committed);
             }
         }
+    }
+
+    // Game-specific profile telemetry & cross-game equivalents card on Mouse / Aim
+    if tab == SettingsTab::MouseAim {
+        aim::render_aim_profile_card(ui, &mut state.draft);
     }
 
     // Subtle helper footer note for Audio / Video when helpful
@@ -298,6 +333,12 @@ fn render_search_results(
             SettingsSection::CrosshairGeometry | SettingsSection::CrosshairStyle
         )
     });
+    let has_ads_sight = matches.iter().any(|item| {
+        matches!(
+            item.section(),
+            SettingsSection::AdsSightGallery | SettingsSection::AdsSightTuning
+        )
+    });
     let has_targets = matches.iter().any(|item| {
         matches!(
             item.section(),
@@ -316,6 +357,15 @@ fn render_search_results(
         ui.add_space(4.0);
         render_crosshair_stage(ui, &state.draft.crosshair, &mut state.crosshair_backdrop);
     }
+    if has_ads_sight {
+        ui.add_space(4.0);
+        ads_sight::render_ads_sight_preview_stage(
+            ui,
+            &state.draft.ads_sight,
+            &state.draft.crosshair,
+            &mut state.ads_backdrop,
+        );
+    }
     if has_targets {
         ui.add_space(4.0);
         targets::render_target_preview_stage(ui, state.draft.colors.target, &state.draft.target);
@@ -332,7 +382,7 @@ fn render_search_results(
             section_heading(
                 ui,
                 sec.label(),
-                idx == 0 && !has_crosshair && !has_targets && !has_gun,
+                idx == 0 && !has_crosshair && !has_ads_sight && !has_targets && !has_gun,
             );
             last_section = Some(sec);
         }
@@ -643,31 +693,17 @@ fn render_item(
                 committed.appearance.accent,
             );
         }
+        SettingItem::SensGame => {
+            aim::render_game_mode_row(ui, &mut state.draft, committed);
+        }
         SettingItem::Sensitivity => {
-            panorama_slider_f32_row(
-                ui,
-                "sens",
-                "Mouse Sensitivity",
-                None,
-                &mut state.draft.sens,
-                committed.sens,
-                0.1..=10.0,
-                2,
-                "",
-            );
+            aim::render_sensitivity_row(ui, &mut state.draft, committed);
+        }
+        SettingItem::MouseDpi => {
+            aim::render_dpi_row(ui, &mut state.draft, committed);
         }
         SettingItem::FovH => {
-            panorama_slider_f32_row(
-                ui,
-                "fov_h",
-                "Horizontal Field of View",
-                Some("Degrees"),
-                &mut state.draft.fov_h,
-                committed.fov_h,
-                60.0..=130.0,
-                1,
-                "°",
-            );
+            aim::render_fov_row(ui, &mut state.draft, committed);
         }
         SettingItem::CrosshairSize => {
             panorama_slider_f32_row(
@@ -749,6 +785,43 @@ fn render_item(
                 "DISABLED",
             );
         }
+        SettingItem::AdsSightStyle => {
+            ads_sight::render_ads_sight_gallery(
+                ui,
+                &mut state.draft.ads_sight,
+                committed.ads_sight.style,
+            );
+        }
+        SettingItem::AdsSightScale => {
+            ads_sight::render_ads_scale_row(ui, &mut state.draft.ads_sight, &committed.ads_sight);
+        }
+        SettingItem::AdsSightOpacity => {
+            ads_sight::render_ads_opacity_row(ui, &mut state.draft.ads_sight, &committed.ads_sight);
+        }
+        SettingItem::AdsSightDropShadow => {
+            ads_sight::render_ads_drop_shadow_row(
+                ui,
+                &mut state.draft.ads_sight,
+                &committed.ads_sight,
+            );
+        }
+        SettingItem::AdsSightDropShadowOpacity => {
+            ads_sight::render_ads_drop_shadow_opacity_row(
+                ui,
+                &mut state.draft.ads_sight,
+                &committed.ads_sight,
+            );
+        }
+        SettingItem::AdsSightCustomColor => {
+            ads_sight::render_ads_custom_color_row(
+                ui,
+                &mut state.draft.ads_sight,
+                &committed.ads_sight,
+            );
+        }
+        SettingItem::AdsSightColor => {
+            ads_sight::render_ads_color_row(ui, &mut state.draft.ads_sight, &committed.ads_sight);
+        }
         SettingItem::GunHand => {
             ui.add_enabled_ui(state.draft.show_gun, |ui| {
                 gun::render_gun_hand_row(ui, &mut state.draft.gun.hand, committed.gun.hand);
@@ -819,119 +892,6 @@ fn render_item(
             });
         }
     }
-}
-
-/// Wide panoramic crosshair preview viewport with selectable arena backdrop tone.
-fn render_crosshair_stage(
-    ui: &mut egui::Ui,
-    cfg: &CrosshairCfg,
-    backdrop: &mut CrosshairBackdrop,
-) {
-    let pal = theme::palette();
-    let w = ui.available_width();
-    let h = 132.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-
-    let (bg_top, bg_bot, grid_col, text_col) = match *backdrop {
-        CrosshairBackdrop::Dark => (
-            Color32::from_rgb(12, 16, 24),
-            Color32::from_rgb(20, 26, 38),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-            Color32::from_rgba_unmultiplied(220, 230, 244, 150),
-        ),
-        CrosshairBackdrop::Slate => (
-            Color32::from_rgb(66, 76, 92),
-            Color32::from_rgb(84, 96, 114),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
-            Color32::from_rgba_unmultiplied(245, 248, 252, 195),
-        ),
-        CrosshairBackdrop::Bright => (
-            Color32::from_rgb(214, 222, 234),
-            Color32::from_rgb(232, 238, 246),
-            Color32::from_rgba_unmultiplied(15, 23, 42, 18),
-            Color32::from_rgba_unmultiplied(15, 23, 42, 170),
-        ),
-    };
-
-    let cr = CornerRadius::same(pal.radius_md.min(12));
-    let p = ui.painter_at(rect);
-    theme::paint_rounded_gradient(&p, rect, pal.radius_md.min(12) as f32, bg_top, bg_top, bg_bot, bg_bot);
-
-    // Subtle calibration grid lines
-    let step = 24.0;
-    let mut x = rect.center().x % step;
-    while x < rect.width() {
-        let px = rect.left() + x;
-        p.line_segment([pos2(px, rect.top()), pos2(px, rect.bottom())], Stroke::new(1.0, grid_col));
-        x += step;
-    }
-    let mut y = rect.center().y % step;
-    while y < rect.height() {
-        let py = rect.top() + y;
-        p.line_segment([pos2(rect.left(), py), pos2(rect.right(), py)], Stroke::new(1.0, grid_col));
-        y += step;
-    }
-
-    // Center crosshair rendered clipped to the preview viewport
-    let clipped = ui.painter_at(rect.shrink(4.0));
-    draw_crosshair(&clipped, rect.center(), cfg);
-
-    // Subtle top-left badge
-    p.text(
-        pos2(rect.left() + 14.0, rect.top() + 16.0),
-        Align2::LEFT_CENTER,
-        format!("LIVE PREVIEW · {}", cfg.style.as_str().to_uppercase()),
-        fonts::bold(10.0),
-        text_col,
-    );
-
-    if pal.border_enabled {
-        p.rect_stroke(rect, cr, Stroke::new(1.0, pal.border), StrokeKind::Inside);
-    }
-
-    // Top-right backdrop tone selector pills
-    let pill_bar = Rect::from_min_max(
-        pos2(rect.right() - 160.0, rect.top() + 8.0),
-        pos2(rect.right() - 10.0, rect.top() + 30.0),
-    );
-    let mut bar_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(pill_bar)
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    bar_ui.spacing_mut().item_spacing.x = 4.0;
-    for tone in CrosshairBackdrop::ALL.into_iter().rev() {
-        let active = *backdrop == tone;
-        let (r, resp) = bar_ui.allocate_exact_size(vec2(44.0, 20.0), Sense::click());
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = bar_ui
-            .ctx()
-            .animate_bool_responsive(Id::new(("xhair_bg_pill", tone.label())), resp.hovered());
-        let fill = if active {
-            pal.accent
-        } else {
-            theme::with_alpha(pal.surface, (165.0 + h * 55.0).round() as u8)
-        };
-        let fg = if active {
-            pal.on_accent
-        } else {
-            theme::lerp_color(pal.text_weak, pal.text, h)
-        };
-        let bp = bar_ui.painter();
-        bp.rect_filled(r, CornerRadius::same(10), fill);
-        bp.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            tone.label(),
-            if active { fonts::bold(10.0) } else { fonts::medium(10.0) },
-            fg,
-        );
-        if resp.clicked() {
-            *backdrop = tone;
-        }
-    }
-
-    ui.add_space(6.0);
 }
 
 #[cfg(test)]

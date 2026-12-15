@@ -40,10 +40,8 @@ impl Plugin for RoundPlugin {
             .init_resource::<RoundTimer>()
             .init_resource::<Countdown>()
             .add_systems(OnEnter(AppState::Countdown), start_round)
-            .add_systems(
-                Update,
-                tick_countdown.run_if(in_state(AppState::Countdown)),
-            )
+            .add_systems(OnEnter(AppState::Resuming), start_resume_countdown)
+            .add_systems(Update, tick_countdown.run_if(in_countdown))
             .add_systems(
                 Update,
                 tick_round
@@ -51,6 +49,10 @@ impl Plugin for RoundPlugin {
                     .run_if(in_state(AppState::Playing)),
             );
     }
+}
+
+pub fn in_countdown(state: Res<State<AppState>>) -> bool {
+    matches!(*state.get(), AppState::Countdown | AppState::Resuming)
 }
 
 fn start_round(
@@ -61,6 +63,11 @@ fn start_round(
     timer.duration = duration.0 as f32;
     timer.remaining = duration.0 as f32;
     timer.doa_failed = false;
+    countdown.remaining = 3.0;
+}
+
+/// Starts a fresh 3-second readiness countdown when resuming from Pause without resetting timer or score.
+fn start_resume_countdown(mut countdown: ResMut<Countdown>) {
     countdown.remaining = 3.0;
 }
 

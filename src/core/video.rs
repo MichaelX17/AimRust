@@ -111,7 +111,7 @@ pub fn sync_winit_power_mode(
 
     let in_gameplay = matches!(
         *state.get(),
-        AppState::Countdown | AppState::Playing | AppState::SensFinderPlaying
+        AppState::Countdown | AppState::Resuming | AppState::Playing | AppState::SensFinderPlaying
     ) || pending_restart.is_some_and(|p| p.0);
     let results_fading = *state.get() == AppState::Results
         && results_transition.is_some_and(|t| t.is_fading());
@@ -159,6 +159,7 @@ pub fn apply_video_settings(
     let in_3d = matches!(
         *state.get(),
         AppState::Countdown
+            | AppState::Resuming
             | AppState::Playing
             | AppState::Paused
             | AppState::SensFinderPlaying
@@ -212,7 +213,7 @@ pub fn limit_fps(
 ) {
     let in_gameplay = matches!(
         *state.get(),
-        AppState::Countdown | AppState::Playing | AppState::SensFinderPlaying
+        AppState::Countdown | AppState::Resuming | AppState::Playing | AppState::SensFinderPlaying
     );
     let menu_animated = !in_gameplay
         && !settings.video.vsync

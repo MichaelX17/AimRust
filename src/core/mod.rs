@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy_egui::EguiStartupSet;
 
 pub mod ads;
+pub mod ads_sight;
 pub mod arena;
 pub mod audio;
 mod audio_worker;

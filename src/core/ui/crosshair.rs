@@ -4,18 +4,10 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use egui::{Color32, CornerRadius, Id, LayerId, Order, Pos2, Rect, Stroke};
 
-use crate::core::ads::AdsState;
 use crate::core::config::{CrosshairCfg, CrosshairStyle, Settings};
 
-/// Renders the configured crosshair centered on screen during gameplay (hidden in ADS).
-pub fn crosshair_ui(
-    mut contexts: EguiContexts,
-    settings: Res<Settings>,
-    ads: Res<AdsState>,
-) {
-    if ads.progress > 0.4 {
-        return;
-    }
+/// Renders the configured crosshair centered on screen during gameplay (including ADS).
+pub fn crosshair_ui(mut contexts: EguiContexts, settings: Res<Settings>) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };

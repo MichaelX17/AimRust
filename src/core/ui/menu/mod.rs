@@ -75,15 +75,10 @@ fn current_featured_task(
     registry: &TaskRegistry,
     index: usize,
 ) -> (&'static str, &'static str, &'static str) {
-    let playable_count = registry.0.iter().filter(|t| t.id != "sandbox").count();
-    let picked = if playable_count > 0 {
-        registry
-            .0
-            .iter()
-            .filter(|t| t.id != "sandbox")
-            .nth(index % playable_count)
+    let picked = if registry.0.is_empty() {
+        None
     } else {
-        registry.0.get(index % registry.0.len().max(1))
+        registry.0.get(index % registry.0.len())
     };
     picked
         .map(|t| (t.id, t.name, t.description))

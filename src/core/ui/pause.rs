@@ -1,9 +1,7 @@
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, Window};
 use bevy_egui::EguiContexts;
-use bevy_egui::egui::{
-    self, Align, Color32, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Vec2,
-};
+use bevy_egui::egui::{self, Align, Color32, CornerRadius, Layout, Pos2, Rect, Sense, Vec2};
 
 use crate::core::config::Settings;
 use crate::core::round::RoundTimer;
@@ -11,7 +9,7 @@ use crate::core::state::AppState;
 use crate::core::task_api::{SelectedTask, TaskRegistry};
 use crate::core::ui::hud::format_time;
 use crate::core::ui::pause_widgets::{PauseAction, pause_action_button, render_pause_header};
-use crate::core::ui::settings::settings_panel;
+use crate::core::ui::settings::{render_panorama_settings_card, state::SettingsUiState};
 use crate::core::ui::widgets;
 
 /// Tracks whether the pause modal is currently displaying inline settings.
@@ -61,7 +59,7 @@ pub fn esc_resume(
         if pause_state.show_settings {
             pause_state.show_settings = false;
         } else {
-            next_state.set(AppState::Playing);
+            next_state.set(AppState::Resuming);
         }
     } else if !pause_state.show_settings && keys.just_pressed(KeyCode::KeyR) {
         pending_restart.0 = true;
@@ -80,6 +78,7 @@ pub fn pause_ui(
     mut pause_state: ResMut<PauseUiState>,
     mut pending_restart: ResMut<PendingRestart>,
     mut next_state: ResMut<NextState<AppState>>,
+    mut settings_ui_state: Local<SettingsUiState>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -112,6 +111,7 @@ pub fn pause_ui(
                     ui,
                     screen_rect,
                     &mut settings,
+                    &mut settings_ui_state,
                     &mut pause_state,
                     &mut next_state,
                 );
@@ -159,7 +159,7 @@ fn render_main_pause_modal(
         let btn_size = Vec2::new(btn_w, 44.0);
 
         if pause_action_button(ui, btn_size, PauseAction::Resume).clicked() {
-            next_state.set(AppState::Playing);
+            next_state.set(AppState::Resuming);
         }
         ui.add_space(10.0);
 
@@ -185,67 +185,35 @@ fn render_settings_modal(
     ui: &mut egui::Ui,
     screen_rect: Rect,
     settings: &mut Settings,
+    settings_ui_state: &mut SettingsUiState,
     pause_state: &mut PauseUiState,
     next_state: &mut NextState<AppState>,
 ) {
-    let modal_w = (screen_rect.width() - 64.0).clamp(420.0, 680.0);
-    let modal_h = (screen_rect.height() - 64.0).clamp(360.0, 620.0);
+    settings_ui_state.sync_external(settings);
+    settings_ui_state.dropdown_opened_this_frame = false;
+
+    let modal_w = (screen_rect.width() - 64.0).clamp(440.0, 940.0).floor();
+    let modal_h = (screen_rect.height() - 64.0).clamp(380.0, 740.0).floor();
     let modal_rect = Rect::from_center_size(screen_rect.center(), Vec2::new(modal_w, modal_h));
 
-    let mut modal_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(modal_rect)
-            .layout(Layout::top_down(Align::Min)),
+    let mut back_clicked = false;
+    let mut resume_clicked = false;
+    render_panorama_settings_card(
+        ui,
+        modal_rect,
+        settings_ui_state,
+        settings,
+        "IN-GAME SETTINGS",
+        Some((&mut back_clicked, &mut resume_clicked)),
     );
-    modal_ui.set_clip_rect(screen_rect);
 
-    let mut draft = *settings;
-
-    widgets::fixed_card(&mut modal_ui, Vec2::new(modal_w, modal_h), |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("In-Game Settings")
-                    .size(18.0)
-                    .strong()
-                    .color(widgets::text()),
-            );
-            ui.add_space(8.0);
-            widgets::chip(ui, "AUTO-SAVE", widgets::positive());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::ghost_button(ui, "Back").clicked() {
-                    pause_state.show_settings = false;
-                }
-            });
-        });
-        ui.add_space(12.0);
-
-        let footer_h = 44.0;
-        let scroll_h = (ui.available_height() - footer_h - 14.0).max(120.0);
-        egui::ScrollArea::vertical()
-            .id_salt("pause_settings_scroll")
-            .max_height(scroll_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                settings_panel(ui, &mut draft);
-            });
-
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if widgets::ghost_button(ui, "Back to Pause").clicked() {
-                pause_state.show_settings = false;
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if pause_action_button(ui, Vec2::new(160.0, 36.0), PauseAction::Resume).clicked() {
-                    pause_state.show_settings = false;
-                    next_state.set(AppState::Playing);
-                }
-            });
-        });
-    });
-
-    if draft != *settings {
-        *settings = draft;
+    if back_clicked {
+        pause_state.show_settings = false;
+    } else if resume_clicked {
+        if settings_ui_state.is_dirty(settings) {
+            settings_ui_state.apply(settings);
+        }
+        pause_state.show_settings = false;
+        next_state.set(AppState::Resuming);
     }
 }

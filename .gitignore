@@ -79,8 +79,9 @@ portable.ini
 /task_references/
 /design_bible.md
 /MEMORY.md
-/RELEASE.md
+/docs/Refactor_Prompts/
 /.backups/
+/.trash_backup/
 __pycache__/
 *.pyc
 

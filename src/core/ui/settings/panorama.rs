@@ -213,7 +213,8 @@ pub fn panorama_slider_f32_row(
         let box_w = 68.0;
         // Right-to-left layout: value box goes first (flush right), then slider track
         ui.scope(|ui| {
-            let speed = ((*range.end() - *range.start()) / 200.0).max(0.05) as f64;
+            let min_step = if decimals >= 3 { 0.002 } else { 0.05 };
+            let speed = ((*range.end() - *range.start()) / 200.0).max(min_step) as f64;
             sliders::numeric_input_f32_with_suffix(
                 ui,
                 val,

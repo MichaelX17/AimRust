@@ -5,7 +5,6 @@ use crate::core::config::{MapTimeOfDay, Settings};
 use crate::core::state::AppState;
 use crate::core::task_api::{ArenaKind, SelectedTask, TaskRegistry, current_task_info};
 use crate::props::environment::{RoomMaterials, spawn_room};
-use crate::world::cylinder_arena::{CylinderArenaAssets, spawn_giant_cylinder_arena};
 use crate::world::default_arena::{DefaultArenaAssets, spawn_default_arena};
 use crate::world::default_arena_night::{DefaultNightArenaAssets, spawn_default_night_arena};
 use crate::world::superflicks_arena::{SuperFlicksArenaAssets, spawn_superflicks_arena};
@@ -22,7 +21,6 @@ pub struct ArenaEntity;
 enum CachedArenaAssets {
     Default(DefaultArenaAssets),
     DefaultNight(DefaultNightArenaAssets),
-    Cylinder(CylinderArenaAssets),
     SuperFlicks(SuperFlicksArenaAssets),
     TenZ(TenZArenaAssets),
 }
@@ -105,17 +103,6 @@ fn spawn_arena(
         .unwrap_or(ArenaKind::Room);
 
     match arena {
-        ArenaKind::Cylinder => {
-            if !matches!(cache.0, Some(CachedArenaAssets::Cylinder(_))) {
-                cache.0 = Some(CachedArenaAssets::Cylinder(CylinderArenaAssets::create(
-                    &mut meshes,
-                    &mut std_materials,
-                )));
-            }
-            if let Some(CachedArenaAssets::Cylinder(assets)) = cache.0.as_ref() {
-                spawn_giant_cylinder_arena(&mut commands, assets);
-            }
-        }
         ArenaKind::SuperFlicks => {
             if !matches!(cache.0, Some(CachedArenaAssets::SuperFlicks(_))) {
                 cache.0 = Some(CachedArenaAssets::SuperFlicks(

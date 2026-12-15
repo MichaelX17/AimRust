@@ -233,20 +233,6 @@ fn render_hero_left(
             selected.0 = featured_id;
             next_state.set(AppState::TimeSelect);
         }
-
-        if theme::pill_action(
-            ui,
-            Some(Icon::Crosshair),
-            "Sandbox",
-            theme::ButtonTone::Ghost,
-            36.0,
-        )
-        .clicked()
-        {
-            selected.0 = "sandbox";
-            duration.0 = 60;
-            next_state.set(AppState::Countdown);
-        }
     });
 }
 

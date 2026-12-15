@@ -5,17 +5,19 @@ Aim trainer in Rust. Bevy 0.20.1 + bevy_egui 0.43.1, edition 2024. Binary crate 
 Single binary. No web, no async runtime beyond Bevy's.
 
 ## Commands
+- Sync check (run first): `node scripts/dev/sync-check.mjs` (`--fetch` before push/release, `--mark` after catching up)
 - Check: `cargo check`
 - Lint: `cargo clippy` (do not introduce new warnings)
 - Test: `cargo test`
 - Run: `cargo run`
+- Release parity: `node scripts/release/release-tool.mjs verify` (see `PUBLISH.md` for one-command releases)
 
 ## Layout
 - `src/main.rs` — app bootstrap: `CorePlugin`, `PropsPlugin`, `TasksPlugin`, window app ID config.
 - `src/core/*` — game core:
   - `state.rs`, `round.rs`, `score.rs`, `storage.rs`: Game states (`AppState`, `TaskState`), timer/countdown, hit/miss tracking, and local score persistence.
   - `config.rs`, `settings.rs`, `paths.rs`: Runtime config (`Settings`), portable mode resolution, and file paths.
-  - `hit.rs`, `hit_zone.rs`, `task_api.rs`: Raycasting, hit detection, target interaction contract (`HitMessage`, `MissMessage`).
+  - `hit.rs`, `hit_zone.rs`, `task_api.rs`: Raycasting, hit detection, target interaction contract (`TargetHit`, `Miss`, `TargetExpired`).
   - `audio.rs`: Sound generation/playback for Hit and Miss effects with volume control.
   - `discord/`: Zero-dependency Discord Rich Presence IPC client (`DiscordIpcPlugin`).
   - `camera.rs`, `crosshair.rs`, `input.rs`, `ads.rs`, `video.rs`: First-person controller, dynamic crosshairs, ADS, and windowing.
@@ -24,7 +26,7 @@ Single binary. No web, no async runtime beyond Bevy's.
 - `src/world/*` — 3D environments (`default_arena`, `cylinder_arena`, `graybox_arena`, `open_horizon_arena`).
 - `src/props/*` — target/gun/environment entity builders (`targets.rs`, `gun.rs`, `environment.rs`).
 - `src/tasks/*` — self-contained aim task modules registered via `register_tasks!(...)` in `src/tasks/mod.rs`:
-  - Tasks: `sandbox`, `gridshot`, `sixshot`, `spidershot`, `flick`, `micro_adjust`, `tracking_follow`, `tracking_shoot`, `cylinder_micro`, `peek_exercise`, `multishot_ultimate`.
+  - Tasks: `sandbox`, `gridshot`, `sixshot`, `spidershot`, `flick`, `micro_adjust`, `tracking_follow`, `tracking_shoot`, `cylinder_micro`, `peek_exercise`, `multishot_ultimate`, `superflicks`, `vct_tenz`, `headshot_precision`.
 - `packaging/` — Linux packaging (AppImage script, desktop entry `io.github.michaelx17.AimRust`, AppStream metainfo).
 - `assets/` — textures, models, and audio. Full task guide in `docs/ADDING_A_TASK.md`.
 

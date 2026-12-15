@@ -1,4 +1,10 @@
 target/
+dist/
 Prompt/
 assets/
 Cargo.lock
+.trash_backup/
+.backups/
+MEMORY.md
+design_bible.md
+docs/Refactor_Prompts/

@@ -1,9 +1,14 @@
-use bevy_egui::egui::{self, Align, Layout};
+use bevy_egui::egui::{
+    self, Align, Align2, Color32, CornerRadius, Id, Layout, Rect, Sense, Stroke, StrokeKind, pos2,
+    vec2,
+};
 
-use crate::core::config::{CrosshairStyle, Settings};
+use crate::core::config::{CrosshairCfg, CrosshairStyle, Settings};
+use crate::core::ui::crosshair::draw_crosshair;
 use crate::core::ui::crosshair_preview::render_crosshair_preview_box_sized;
-use crate::core::ui::widgets;
+use crate::core::ui::{fonts, theme, widgets};
 use super::components::{self, ROW_GAP, ROW_HEIGHT};
+use super::state::CrosshairBackdrop;
 
 pub fn crosshair_controls(ui: &mut egui::Ui, settings: &mut Settings) {
     let avail = ui.available_width();
@@ -123,4 +128,121 @@ fn crosshair_control_rows(ui: &mut egui::Ui, settings: &mut Settings) {
 
     // Outline toggle row
     components::toggle_row(ui, "Outline", &mut settings.crosshair.outline);
+}
+
+/// Wide panoramic crosshair preview viewport with selectable arena backdrop tone.
+pub fn render_crosshair_stage(
+    ui: &mut egui::Ui,
+    cfg: &CrosshairCfg,
+    backdrop: &mut CrosshairBackdrop,
+) {
+    let pal = theme::palette();
+    let w = ui.available_width();
+    let h = 132.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+
+    let (bg_top, bg_bot, grid_col, text_col) = match *backdrop {
+        CrosshairBackdrop::Dark => (
+            Color32::from_rgb(12, 16, 24),
+            Color32::from_rgb(20, 26, 38),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+            Color32::from_rgba_unmultiplied(220, 230, 244, 150),
+        ),
+        CrosshairBackdrop::Slate => (
+            Color32::from_rgb(66, 76, 92),
+            Color32::from_rgb(84, 96, 114),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            Color32::from_rgba_unmultiplied(245, 248, 252, 195),
+        ),
+        CrosshairBackdrop::Bright => (
+            Color32::from_rgb(214, 222, 234),
+            Color32::from_rgb(232, 238, 246),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 18),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 170),
+        ),
+    };
+
+    let cr = CornerRadius::same(pal.radius_md.min(12));
+    let p = ui.painter_at(rect);
+    theme::paint_rounded_gradient(
+        &p,
+        rect,
+        pal.radius_md.min(12) as f32,
+        bg_top,
+        bg_top,
+        bg_bot,
+        bg_bot,
+    );
+
+    let step = 24.0;
+    let mut x = rect.center().x % step;
+    while x < rect.width() {
+        let px = rect.left() + x;
+        p.line_segment([pos2(px, rect.top()), pos2(px, rect.bottom())], Stroke::new(1.0, grid_col));
+        x += step;
+    }
+    let mut y = rect.center().y % step;
+    while y < rect.height() {
+        let py = rect.top() + y;
+        p.line_segment([pos2(rect.left(), py), pos2(rect.right(), py)], Stroke::new(1.0, grid_col));
+        y += step;
+    }
+
+    let clipped = ui.painter_at(rect.shrink(4.0));
+    draw_crosshair(&clipped, rect.center(), cfg);
+
+    p.text(
+        pos2(rect.left() + 14.0, rect.top() + 16.0),
+        Align2::LEFT_CENTER,
+        format!("LIVE PREVIEW · {}", cfg.style.as_str().to_uppercase()),
+        fonts::bold(10.0),
+        text_col,
+    );
+
+    if pal.border_enabled {
+        p.rect_stroke(rect, cr, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+    }
+
+    let pill_bar = Rect::from_min_max(
+        pos2(rect.right() - 160.0, rect.top() + 8.0),
+        pos2(rect.right() - 10.0, rect.top() + 30.0),
+    );
+    let mut bar_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(pill_bar)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    bar_ui.spacing_mut().item_spacing.x = 4.0;
+    for tone in CrosshairBackdrop::ALL.into_iter().rev() {
+        let active = *backdrop == tone;
+        let (r, resp) = bar_ui.allocate_exact_size(vec2(44.0, 20.0), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = bar_ui
+            .ctx()
+            .animate_bool_responsive(Id::new(("xhair_bg_pill", tone.label())), resp.hovered());
+        let fill = if active {
+            pal.accent
+        } else {
+            theme::with_alpha(pal.surface, (165.0 + h * 55.0).round() as u8)
+        };
+        let fg = if active {
+            pal.on_accent
+        } else {
+            theme::lerp_color(pal.text_weak, pal.text, h)
+        };
+        let bp = bar_ui.painter();
+        bp.rect_filled(r, CornerRadius::same(10), fill);
+        bp.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            tone.label(),
+            if active { fonts::bold(10.0) } else { fonts::medium(10.0) },
+            fg,
+        );
+        if resp.clicked() {
+            *backdrop = tone;
+        }
+    }
+
+    ui.add_space(6.0);
 }

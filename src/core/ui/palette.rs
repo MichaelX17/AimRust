@@ -362,11 +362,7 @@ fn build_items(registry: &TaskRegistry) -> Vec<PaletteItem> {
     let mut items = Vec::with_capacity(registry.0.len() + 5);
     for t in &registry.0 {
         items.push(PaletteItem {
-            icon: if t.id == "sandbox" {
-                Icon::Crosshair
-            } else {
-                Icon::Play
-            },
+            icon: Icon::Play,
             title: t.name,
             subtitle: t.description,
             shortcut: Some("Enter"),

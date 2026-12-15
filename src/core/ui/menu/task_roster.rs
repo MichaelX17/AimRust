@@ -12,11 +12,10 @@ use crate::core::ui::icons::{self, Icon};
 use crate::core::ui::{fonts, theme, widgets};
 
 /// Short subtitles for the featured modes; other tasks fall back to their description.
-const FEATURED: [(&str, &str); 4] = [
+const FEATURED: [(&str, &str); 3] = [
     ("multishot_ultimate", "Flicking · Dynamic Targets"),
     ("gridshot", "Speed · Large Targets"),
     ("micro_adjust", "Precision · Micro Adjustments"),
-    ("cylinder_micro", "Precision · High Verticality"),
 ];
 const ROW_H: f32 = 50.0;
 

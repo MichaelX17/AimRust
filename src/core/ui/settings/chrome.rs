@@ -12,12 +12,17 @@ use crate::core::ui::{fonts, theme};
 
 use super::state::{SettingsTab, SettingsUiState, count_changed_settings};
 
-/// Top header band: bold uppercase `GAME SETTINGS` title + live sync/unsaved status pill.
-pub fn render_header_bar(ui: &mut egui::Ui, state: &SettingsUiState, committed: &Settings) {
+/// Top header band: bold uppercase title + live sync/unsaved status pill + optional Back/Resume.
+pub fn render_header_bar(
+    ui: &mut egui::Ui,
+    state: &SettingsUiState,
+    committed: &Settings,
+    title: &str,
+    modal_actions: Option<(&mut bool, &mut bool)>,
+) {
     let pal = theme::palette();
     let changed = count_changed_settings(&state.draft, committed);
     let pad_x = if ui.available_width() < 640.0 { 16.0 } else { 28.0 };
-
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
     let mut inner = ui.new_child(
         egui::UiBuilder::new()
@@ -25,18 +30,19 @@ pub fn render_header_bar(ui: &mut egui::Ui, state: &SettingsUiState, committed: 
             .layout(Layout::left_to_right(Align::Center)),
     );
     inner.set_clip_rect(ui.clip_rect().intersect(rect));
-
-    inner.label(
-        RichText::new("GAME SETTINGS")
-            .font(fonts::bold(19.5))
-            .color(pal.text),
-    );
-
+    inner.label(RichText::new(title).font(fonts::bold(19.5)).color(pal.text));
     inner.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if let Some((back, resume)) = modal_actions {
+            if theme::pill_action(ui, Some(Icon::Play), "Resume", theme::ButtonTone::Primary, 30.0).clicked() {
+                *resume = true;
+            }
+            if theme::pill_action(ui, Some(Icon::Close), "Back", theme::ButtonTone::Secondary, 30.0).clicked() {
+                *back = true;
+            }
+        }
         render_status_badge(ui, changed);
     });
-
-    // Subtle full-width hairline divider
     paint_hairline(ui.painter(), rect.left(), rect.right(), rect.bottom() - 0.5, pal.divider);
 }
 

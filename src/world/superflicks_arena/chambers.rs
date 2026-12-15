@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 
-use crate::world::cylinder_arena::build_inward_cylinder_mesh;
+use super::cylinder_mesh::build_inward_cylinder_mesh;
 
 use super::meshes::{build_annulus_mesh, build_curved_ledge_mesh, build_fluted_shaft_mesh};
 use super::{

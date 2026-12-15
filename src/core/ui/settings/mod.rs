@@ -1,3 +1,5 @@
+pub mod ads_sight;
+mod ads_sight_gallery;
 pub mod aim;
 pub mod audio;
 pub mod chrome;
@@ -76,139 +78,203 @@ pub fn settings_screen(
             let stage_rect = Rect::from_min_size(stage_origin, vec2(stage_w, stage_h));
             let _ = content_ui.allocate_exact_size(vec2(content_width, avail_h), Sense::hover());
 
-            paint_panorama_stage(content_ui.painter(), stage_rect);
-
-            let mut stage_ui = content_ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(stage_rect)
-                    .layout(Layout::top_down(Align::Min)),
+            render_panorama_settings_card(
+                content_ui,
+                stage_rect,
+                &mut ui_state,
+                &mut settings,
+                "GAME SETTINGS",
+                None,
             );
-            stage_ui.set_clip_rect(stage_rect);
-            stage_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-
-            // 1. Header (`GAME SETTINGS` + sync badge)
-            chrome::render_header_bar(&mut stage_ui, &ui_state, &settings);
-
-            // 2. Primary category tabs + inline Search
-            let nav_h = if stage_w < 780.0 { 82.0 } else { 48.0 };
-            chrome::render_primary_nav(&mut stage_ui, &mut ui_state);
-
-            // 3. Centered scrollable settings column (smooth fade + horizontal glide on tab switch)
-            let scroll_h = (stage_h - HEADER_H - nav_h - FOOTER_H).max(120.0);
-            let (scroll_rect, _) =
-                stage_ui.allocate_exact_size(vec2(stage_w, scroll_h), Sense::hover());
-            let searching = !ui_state.search_query.trim().is_empty();
-            let tab_order = if searching { 7 } else { ui_state.active_tab.order() };
-            let tab_entrance = theme::content_entrance(
-                ctx,
-                "aimrust_settings_tab_entrance",
-                egui::Id::new((ui_state.active_tab, searching)),
-                tab_order,
-                false,
-            );
-            let mut scroll_ui = stage_ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(scroll_rect.translate(vec2(tab_entrance.slide_x, 0.0)))
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            scroll_ui.set_clip_rect(scroll_rect);
-            if tab_entrance.opacity < 0.999 {
-                scroll_ui.multiply_opacity(tab_entrance.opacity);
-            }
-
-            egui::ScrollArea::vertical()
-                .id_salt("panorama_settings_scroll")
-                .max_width(stage_w)
-                .max_height(scroll_h)
-                .auto_shrink([false, false])
-                .show(&mut scroll_ui, |ui| {
-                    let inner_w = ui.available_width();
-                    let min_margin = if inner_w < 640.0 { 16.0 } else { 28.0 };
-                    let col_w = (inner_w - min_margin * 2.0)
-                        .min(MAX_COLUMN_WIDTH)
-                        .floor()
-                        .max(240.0);
-                    let col_pad = ((inner_w - col_w) * 0.5).max(0.0);
-
-                    ui.horizontal(|ui| {
-                        if col_pad > 0.0 {
-                            ui.add_space(col_pad);
-                        }
-                        ui.vertical(|ui| {
-                            ui.set_width(col_w);
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add_space(12.0);
-                            sections::render_settings_body(ui, &mut ui_state, &settings);
-                            ui.add_space(24.0);
-                        });
-                    });
-                });
-
-            // 4. Sticky bottom action bar (`RESET DEFAULTS`, `DISCARD CHANGES`, `APPLY CHANGES`)
-            chrome::render_footer_bar(&mut stage_ui, &mut ui_state, &mut settings);
         },
     );
 }
 
-/// Paints the frosted Panorama glass panel with a subtle atmospheric header wash,
-/// crisp 1px top specular highlight, and hairline border.
+/// Renders the modern frosted Panorama settings card inside `stage_rect`.
+/// Shared by the full Settings screen and the mid-round Pause Settings modal.
+pub fn render_panorama_settings_card(
+    content_ui: &mut egui::Ui,
+    stage_rect: Rect,
+    ui_state: &mut SettingsUiState,
+    settings: &mut Settings,
+    title: &str,
+    modal_actions: Option<(&mut bool, &mut bool)>,
+) {
+    let ctx = content_ui.ctx().clone();
+    let stage_w = stage_rect.width();
+    let stage_h = stage_rect.height();
+
+    paint_panorama_stage(content_ui.painter(), stage_rect);
+
+    let mut stage_ui = content_ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(stage_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    stage_ui.set_clip_rect(stage_rect);
+    stage_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+    // 1. Header (`GAME SETTINGS` / `IN-GAME SETTINGS` + sync badge + optional Back/Resume)
+    chrome::render_header_bar(&mut stage_ui, ui_state, settings, title, modal_actions);
+
+    // 2. Primary category tabs + inline Search
+    let nav_h = if stage_w < 780.0 { 82.0 } else { 48.0 };
+    chrome::render_primary_nav(&mut stage_ui, ui_state);
+
+    // 3. Pinned Live Preview Stage for Crosshair, ADS Sight, Targets, and Gun tabs
+    let searching = !ui_state.search_query.trim().is_empty();
+    let pinned_h = if searching {
+        0.0
+    } else {
+        match ui_state.active_tab {
+            state::SettingsTab::Crosshair => 154.0,
+            state::SettingsTab::AdsSight => 206.0,
+            state::SettingsTab::Targets => 150.0,
+            state::SettingsTab::Gun => 140.0,
+            _ => 0.0,
+        }
+    };
+    if pinned_h > 0.0 {
+        let (pin_rect, _) = stage_ui.allocate_exact_size(vec2(stage_w, pinned_h), Sense::hover());
+        let min_margin = if stage_w < 640.0 { 16.0 } else { 28.0 };
+        let col_w = (stage_w - min_margin * 2.0).min(MAX_COLUMN_WIDTH).floor().max(240.0);
+        let col_pad = ((stage_w - col_w) * 0.5).max(0.0);
+        let inner_pin = Rect::from_min_size(
+            pos2(pin_rect.left() + col_pad, pin_rect.top() + 12.0),
+            vec2(col_w, (pinned_h - 14.0).max(80.0)),
+        );
+        let mut pin_ui = stage_ui.new_child(
+            egui::UiBuilder::new().max_rect(inner_pin).layout(Layout::top_down(Align::Min)),
+        );
+        pin_ui.set_clip_rect(pin_rect);
+        match ui_state.active_tab {
+            state::SettingsTab::Crosshair => {
+                let xhair = ui_state.draft.crosshair;
+                crosshair::render_crosshair_stage(&mut pin_ui, &xhair, &mut ui_state.crosshair_backdrop);
+            }
+            state::SettingsTab::AdsSight => {
+                let (ads_cfg, xhair) = (ui_state.draft.ads_sight, ui_state.draft.crosshair);
+                ads_sight::render_ads_sight_preview_stage(&mut pin_ui, &ads_cfg, &xhair, &mut ui_state.ads_backdrop);
+            }
+            state::SettingsTab::Targets => {
+                targets::render_target_preview_stage(&mut pin_ui, ui_state.draft.colors.target, &ui_state.draft.target);
+            }
+            state::SettingsTab::Gun => {
+                gun::render_gun_preview_stage(&mut pin_ui, ui_state.draft.show_gun, &mut ui_state.draft.gun);
+            }
+            _ => {}
+        }
+        let pal = theme::palette();
+        stage_ui.painter().line_segment(
+            [pos2(pin_rect.left(), pin_rect.bottom() - 0.5), pos2(pin_rect.right(), pin_rect.bottom() - 0.5)],
+            Stroke::new(1.0, pal.divider),
+        );
+    }
+
+    // 4. Centered scrollable settings column
+    let scroll_h = (stage_h - HEADER_H - nav_h - pinned_h - FOOTER_H).max(120.0);
+    let (scroll_rect, _) =
+        stage_ui.allocate_exact_size(vec2(stage_w, scroll_h), Sense::hover());
+    let tab_order = if searching { 8 } else { ui_state.active_tab.order() };
+    let tab_entrance = theme::content_entrance(
+        &ctx,
+        "aimrust_settings_tab_entrance",
+        egui::Id::new((ui_state.active_tab, searching)),
+        tab_order,
+        false,
+    );
+    let mut scroll_ui = stage_ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(scroll_rect.translate(vec2(tab_entrance.slide_x, 0.0)))
+            .layout(Layout::top_down(Align::Min)),
+    );
+    scroll_ui.set_clip_rect(scroll_rect);
+    if tab_entrance.opacity < 0.999 {
+        scroll_ui.multiply_opacity(tab_entrance.opacity);
+    }
+
+    egui::ScrollArea::vertical()
+        .id_salt("panorama_settings_scroll")
+        .max_width(stage_w)
+        .max_height(scroll_h)
+        .auto_shrink([false, false])
+        .show(&mut scroll_ui, |ui| {
+            let inner_w = ui.available_width();
+            let min_margin = if inner_w < 640.0 { 16.0 } else { 28.0 };
+            let col_w = (inner_w - min_margin * 2.0)
+                .min(MAX_COLUMN_WIDTH)
+                .floor()
+                .max(240.0);
+            let col_pad = ((inner_w - col_w) * 0.5).max(0.0);
+
+            ui.horizontal(|ui| {
+                if col_pad > 0.0 {
+                    ui.add_space(col_pad);
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(col_w);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(12.0);
+                    sections::render_settings_body(ui, ui_state, settings);
+                    ui.add_space(24.0);
+                });
+            });
+        });
+
+    // 5. Sticky bottom action bar (`RESET DEFAULTS`, `DISCARD CHANGES`, `APPLY CHANGES`)
+    chrome::render_footer_bar(&mut stage_ui, ui_state, settings);
+}
+
+/// Paints the frosted Panorama glass panel with atmospheric header wash and specular rim.
 fn paint_panorama_stage(painter: &egui::Painter, rect: Rect) {
     let pal = theme::palette();
     let cr = CornerRadius::same(pal.radius_panel);
     painter.rect_filled(rect, cr, pal.surface);
 
-    // Subtle atmospheric top gradient mist (evokes Panorama translucent header glow)
     if pal.ambient_glow > 0.01 {
-        let wash_h = 190.0_f32.min(rect.height());
-        let wash_rect = Rect::from_min_size(rect.min, vec2(rect.width(), wash_h));
+        let wash_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 190.0_f32.min(rect.height())));
         let left_a = ((if pal.dark_mode { 24.0 } else { 20.0 }) * pal.ambient_glow).round() as u8;
         let right_a = (10.0 * pal.ambient_glow).round() as u8;
         theme::paint_rounded_gradient(
-            painter,
-            wash_rect,
-            pal.radius_panel as f32,
-            theme::with_alpha(pal.accent, left_a),
-            theme::with_alpha(pal.highlight, right_a),
-            Color32::TRANSPARENT,
-            Color32::TRANSPARENT,
+            painter, wash_rect, pal.radius_panel as f32,
+            theme::with_alpha(pal.accent, left_a), theme::with_alpha(pal.highlight, right_a),
+            Color32::TRANSPARENT, Color32::TRANSPARENT,
         );
     }
-
     if pal.specular_rim && rect.width() > 48.0 {
         let inset = pal.radius_panel as f32;
         painter.line_segment(
-            [
-                pos2(rect.left() + inset, rect.top() + 0.75),
-                pos2(rect.right() - inset, rect.top() + 0.75),
-            ],
+            [pos2(rect.left() + inset, rect.top() + 0.75), pos2(rect.right() - inset, rect.top() + 0.75)],
             Stroke::new(1.0, pal.specular),
         );
     }
-
     if pal.border_enabled {
         painter.rect_stroke(rect, cr, Stroke::new(1.0, pal.border), StrokeKind::Inside);
     }
 }
 
-/// Stacked settings panel used by the Pause modal and Sandbox debug window.
+/// Stacked settings panel (retained for quick-panel reuse).
+#[allow(dead_code)]
 pub fn settings_panel(ui: &mut egui::Ui, settings: &mut Settings) {
-    section(ui, "Aim", |ui| aim::aim_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Audio", |ui| audio::audio_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Crosshair", |ui| crosshair::crosshair_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Targets", |ui| targets::target_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Gun", |ui| gun::gun_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Gameplay", |ui| video_gameplay::gameplay_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Video", |ui| video_gameplay::video_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Environment", |ui| colors::environment_controls(ui, settings));
-    ui.add_space(12.0);
-    section(ui, "Interface", |ui| colors::ui_controls(ui, settings));
+    type PanelFn = fn(&mut egui::Ui, &mut Settings);
+    let cards: [(&str, PanelFn); 10] = [
+        ("Aim", aim::aim_controls),
+        ("Audio", audio::audio_controls),
+        ("Crosshair", crosshair::crosshair_controls),
+        ("ADS Sight", ads_sight::ads_sight_controls),
+        ("Targets", targets::target_controls),
+        ("Gun", gun::gun_controls),
+        ("Gameplay", video_gameplay::gameplay_controls),
+        ("Video", video_gameplay::video_controls),
+        ("Environment", colors::environment_controls),
+        ("Interface", colors::ui_controls),
+    ];
+    for (idx, (title, render_fn)) in cards.into_iter().enumerate() {
+        if idx > 0 {
+            ui.add_space(12.0);
+        }
+        section(ui, title, |ui| render_fn(ui, settings));
+    }
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         if components::reset_defaults_button(ui).clicked() {

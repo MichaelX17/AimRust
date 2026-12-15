@@ -236,7 +236,7 @@ fn sync_gun(
     let desired = settings.show_gun
         && matches!(
             *state.get(),
-            AppState::Countdown | AppState::Playing | AppState::Paused
+            AppState::Countdown | AppState::Resuming | AppState::Playing | AppState::Paused
         );
     let existing = !gun.is_empty();
 

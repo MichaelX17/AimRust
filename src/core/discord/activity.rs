@@ -69,7 +69,7 @@ pub(super) fn build_activity(
             Some(session_start),
             None,
         ),
-        AppState::Countdown => (
+        AppState::Countdown | AppState::Resuming => (
             format!("Starting {task_name}"),
             "Get ready...".to_owned(),
             Some(session_start),

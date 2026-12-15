@@ -225,6 +225,7 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str, accent: Color32) -> egui::R
     )
 }
 
+#[allow(dead_code)]
 pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let p = theme_palette::current();
     ui.add(
