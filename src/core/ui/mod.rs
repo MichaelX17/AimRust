@@ -26,6 +26,8 @@ pub mod theme;
 pub mod theme_palette;
 pub mod time_select;
 mod time_select_toggles;
+pub mod update_modal;
+mod update_modal_card;
 pub mod widgets;
 
 const APP_LOGO_SIZE: usize = 64;

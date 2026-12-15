@@ -30,6 +30,7 @@ pub struct Settings {
     pub camera_shake_enabled: bool,
     pub doa_mode_enabled: bool,
     pub map_time_of_day: MapTimeOfDay,
+    pub auto_update_check: bool,
 }
 
 impl Default for Settings {
@@ -53,6 +54,7 @@ impl Default for Settings {
             camera_shake_enabled: true,
             doa_mode_enabled: false,
             map_time_of_day: MapTimeOfDay::Day,
+            auto_update_check: true,
         }
     }
 }

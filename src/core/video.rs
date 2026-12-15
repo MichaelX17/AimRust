@@ -69,6 +69,7 @@ pub fn reveal_primary_window(
         return;
     }
     if let Ok(mut window) = windows.single_mut() {
+        crate::core::win_icon::apply_process_window_icon();
         if !window.visible {
             window.visible = true;
         }

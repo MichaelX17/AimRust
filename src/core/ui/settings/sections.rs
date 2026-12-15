@@ -39,6 +39,8 @@ pub enum SettingItem {
     WallsColor,
     // Game — Interface
     UiAccent,
+    AutoUpdateCheck,
+    AppUpdates,
     // Mouse / Aim
     SensGame,
     Sensitivity,
@@ -83,7 +85,7 @@ pub enum SettingItem {
 }
 
 impl SettingItem {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 47] = [
         Self::WindowMode,
         Self::VSync,
         Self::FpsCap,
@@ -97,6 +99,8 @@ impl SettingItem {
         Self::CeilingColor,
         Self::WallsColor,
         Self::UiAccent,
+        Self::AutoUpdateCheck,
+        Self::AppUpdates,
         Self::SensGame,
         Self::Sensitivity,
         Self::MouseDpi,
@@ -140,7 +144,7 @@ impl SettingItem {
             Self::FloorColor | Self::CeilingColor | Self::WallsColor => {
                 SettingsSection::GameEnvironment
             }
-            Self::UiAccent => SettingsSection::GameUi,
+            Self::UiAccent | Self::AutoUpdateCheck | Self::AppUpdates => SettingsSection::GameUi,
             Self::SensGame | Self::Sensitivity | Self::MouseDpi | Self::FovH => {
                 SettingsSection::AimSensitivity
             }
@@ -195,6 +199,8 @@ impl SettingItem {
             Self::TargetOuterGlow => "target outer glow halo outline rim aura neon enable toggle",
             Self::TargetGlowColor => "target glow color halo aura outline rgb",
             Self::UiAccent => "ui accent color theme highlight interface",
+            Self::AutoUpdateCheck => "auto update check startup appimage external manager disable self updater",
+            Self::AppUpdates => "app updates version release check download github self update",
             Self::SensGame => "game mode profile cs cs2 counter strike valorant apex yaw multiplier",
             Self::Sensitivity => "mouse sensitivity sens aim dpi speed cs2 valorant apex",
             Self::MouseDpi => "mouse dpi sensor cpi edpi cm360 aim",
@@ -691,6 +697,60 @@ fn render_item(
                 Some("Active controls & telemetry"),
                 &mut state.draft.appearance.accent,
                 committed.appearance.accent,
+            );
+        }
+        SettingItem::AutoUpdateCheck => {
+            panorama_toggle_row(
+                ui,
+                "auto_update_check",
+                "Automatic Update Checks",
+                Some("Disable if using an external AppImage manager"),
+                &mut state.draft.auto_update_check,
+                committed.auto_update_check,
+                "ENABLED",
+                "DISABLED",
+            );
+        }
+        SettingItem::AppUpdates => {
+            let snap = crate::core::ui::update_modal::current_snapshot(ui.ctx());
+            let hint = format!("Current v{} ({})", snap.current_version, snap.platform_key);
+            let btn_label = match snap.phase {
+                crate::core::updater::UpdaterPhase::UpdateAvailable => {
+                    snap.latest_version
+                        .as_deref()
+                        .map(|v| format!("Update to v{v}"))
+                        .unwrap_or_else(|| "Update Available".into())
+                }
+                crate::core::updater::UpdaterPhase::ReadyToInstall => "Install & Restart".into(),
+                crate::core::updater::UpdaterPhase::Downloading { .. } => "Downloading...".into(),
+                _ => "Check for Updates".into(),
+            };
+            let tone = match snap.phase {
+                crate::core::updater::UpdaterPhase::UpdateAvailable
+                | crate::core::updater::UpdaterPhase::ReadyToInstall => {
+                    crate::core::ui::theme::ButtonTone::Primary
+                }
+                _ => crate::core::ui::theme::ButtonTone::Secondary,
+            };
+            super::panorama::panorama_row(
+                ui,
+                "app_updates",
+                "Application Updates",
+                Some(&hint),
+                false,
+                |ui, _| {
+                    if crate::core::ui::theme::pill_action(
+                        ui,
+                        Some(crate::core::ui::icons::Icon::Download),
+                        &btn_label,
+                        tone,
+                        28.0,
+                    )
+                    .clicked()
+                    {
+                        crate::core::ui::update_modal::set_open(ui.ctx(), true);
+                    }
+                },
             );
         }
         SettingItem::SensGame => {

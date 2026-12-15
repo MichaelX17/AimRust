@@ -34,6 +34,7 @@ pub enum Icon {
     Sun,
     Moon,
     Sparkles,
+    Download,
 }
 
 /// Paints `icon` centered at `center` with edge length `size` and `color`.
@@ -222,6 +223,11 @@ pub fn paint(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, color
             ]);
             line((18.5, 3.5), (18.5, 6.5));
             line((17.0, 5.0), (20.0, 5.0));
+        }
+        Icon::Download => {
+            line((12.0, 3.8), (12.0, 15.2));
+            poly(&[(7.2, 10.6), (12.0, 15.5), (16.8, 10.6)]);
+            poly(&[(4.5, 16.5), (4.5, 19.5), (19.5, 19.5), (19.5, 16.5)]);
         }
     }
 }

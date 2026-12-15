@@ -658,6 +658,7 @@ pub fn launcher_shell(
         });
 
     crate::core::ui::exit_modal::render_exit_confirm_modal(ctx, size, exit);
+    crate::core::ui::update_modal::render_update_modal(ctx, size);
 }
 
 fn render_top_nav_bar(
@@ -761,9 +762,19 @@ fn render_top_nav_bar(
             });
         });
 
-    // Right: Quick Launch (Ctrl+K) pill + Exit button
-    let show_full_chip = width >= 1080.0;
-    let right_w = if show_full_chip { 246.0 } else { 82.0 };
+    // Right: Quick Launch (Ctrl+K) pill + Updates button + Exit button
+    let show_full_chip = width >= 1140.0;
+    let allow_update_pill = width >= 940.0;
+    let update_w = if allow_update_pill && crate::core::ui::update_modal::wants_status_pill(ui.ctx()) {
+        118.0
+    } else {
+        42.0
+    };
+    let right_w = if show_full_chip {
+        246.0 + update_w
+    } else {
+        82.0 + update_w
+    };
     let right_rect = Rect::from_min_size(
         pos2(row_rect.right() - right_w, row_rect.top()),
         vec2(right_w, row_rect.height()),
@@ -776,6 +787,7 @@ fn render_top_nav_bar(
     right_ui.spacing_mut().item_spacing.x = 8.0;
 
     crate::core::ui::exit_modal::exit_icon_button(&mut right_ui, 34.0);
+    crate::core::ui::update_modal::update_nav_button(&mut right_ui, 34.0, allow_update_pill);
 
     if show_full_chip {
         render_quick_launch_chip(&mut right_ui, 196.0);

@@ -22,7 +22,9 @@ pub mod state;
 pub mod storage;
 pub mod task_api;
 pub mod ui;
+pub mod updater;
 pub mod video;
+pub mod win_icon;
 
 pub struct CorePlugin;
 
@@ -46,6 +48,7 @@ impl Plugin for CorePlugin {
                 sens_finder::SensFinderPlugin,
                 storage::StoragePlugin,
                 discord::DiscordPresencePlugin,
+                updater::UpdaterPlugin,
             ))
             .add_systems(
                 PreStartup,

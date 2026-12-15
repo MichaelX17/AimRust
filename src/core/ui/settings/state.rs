@@ -276,6 +276,7 @@ pub fn count_changed_settings(draft: &Settings, committed: &Settings) -> usize {
         draft.target.outer_glow != committed.target.outer_glow,
         draft.target.glow_color != committed.target.glow_color,
         draft.appearance.accent != committed.appearance.accent,
+        draft.auto_update_check != committed.auto_update_check,
         draft.gun.hand != committed.gun.hand,
         (draft.gun.offset_x - committed.gun.offset_x).abs() > 1e-4,
         (draft.gun.offset_y - committed.gun.offset_y).abs() > 1e-4,
