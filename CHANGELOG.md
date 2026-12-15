@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.5 (2026-12-15)
+
+Add in-app self-updater with SHA-256 verification and Windows application icon.
+
+### Highlights
+- add in-app self-updater and Windows application icon
 ## v0.1.4 (2026-12-15)
 
 Game-aware CS2/Valorant/Apex sensitivity settings, custom ADS sights, and task roster cleanup.
