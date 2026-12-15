@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.4 (2026-12-15)
+
+Game-aware CS2/Valorant/Apex sensitivity settings, custom ADS sights, and task roster cleanup.
+
+### Highlights
+- game-aware sensitivity settings, ADS sights, release tooling, and task cleanup
 ## v0.1.3 (2026-12-12)
 
 Adaptive Sensitivity Finder, UI alignment polish, and packaging metadata synchronization.

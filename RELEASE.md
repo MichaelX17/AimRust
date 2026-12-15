@@ -1,19 +1,17 @@
-# AimRust v0.1.3
+# AimRust v0.1.4
 
-**Adaptive Sensitivity Finder, UI alignment polish, and packaging metadata synchronization.**
+**Game-aware CS2/Valorant/Apex sensitivity settings, custom ADS sights, and task roster cleanup.**
 
-Released 2026-12-12 · [Full changelog](https://github.com/MichaelX17/AimRust/blob/production/CHANGELOG.md) · [Release v0.1.3](https://github.com/MichaelX17/AimRust/releases/tag/v0.1.3)
+Released 2026-12-15 · [Full changelog](https://github.com/MichaelX17/AimRust/blob/production/CHANGELOG.md) · [Compare v0.1.3...v0.1.4](https://github.com/MichaelX17/AimRust/compare/v0.1.3...v0.1.4)
 
 ## Highlights
-- Added the Adaptive Sensitivity Finder workflow with live drill HUD, scoring, optimization insights, and session history.
-- Added new training modes including Superflicks, VCT TenZ, and Headshot Precision.
+- game-aware sensitivity settings, ADS sights, release tooling, and task cleanup
 
 ## Fixed & Improved
-- Improved UI layout alignment across menu, settings, and results screens.
-- Synchronized Linux packaging metadata across desktop entry, AppStream metainfo, and AppImage Hub manifest.
+- No standalone bug fixes recorded in this release.
 
 ## Maintenance & Tooling
-- Updated documentation and AI engineering harness rules for low-token verification.
+- Routine repository and packaging upkeep.
 
 ## Upgrade Notes
 - Existing `settings.toml` and `scores.toml` files are forward-compatible (`#[serde(default)]`).
@@ -23,8 +21,8 @@ Released 2026-12-12 · [Full changelog](https://github.com/MichaelX17/AimRust/bl
 
 | Platform | Artifact | SHA-256 |
 | :--- | :--- | :--- |
-| Linux (x86_64) | `AimRust-0.1.3-x86_64.AppImage` | *(Generated on release build)* |
-| Windows (x86_64) | `AimRust-0.1.3-windows-x86_64.zip` | *(Generated on release build)* |
+| Linux (x86_64) | `AimRust-0.1.4-x86_64.AppImage` | *(Generated on release build)* |
+| Windows (x86_64) | `AimRust-0.1.4-windows-x86_64.zip` | *(Generated on release build)* |
 
 ## Verification
 - Verified with `cargo check`, `cargo clippy`, `cargo test`, and `node scripts/release/release-tool.mjs verify`.

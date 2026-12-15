@@ -11,8 +11,8 @@
     "type": "github_only",
     "github_repo": "https://github.com/MichaelX17/AimRust"
   },
-  "current_version": "0.1.3",
-  "asset_preference": "AimRust-0.1.3-x86_64.AppImage",
-  "file": "AimRust-0.1.3-x86_64.AppImage",
+  "current_version": "0.1.4",
+  "asset_preference": "AimRust-0.1.4-x86_64.AppImage",
+  "file": "AimRust-0.1.4-x86_64.AppImage",
   "icon": "aim-rust.png"
 }
