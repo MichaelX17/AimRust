@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.6 (2026-12-23)
+
+Adds Flick Assist real-time visual coaching overlays, Flick Anatomy post-run kinematic breakdown and 2D trajectory replay, and fixes a Windows startup icon deadlock.
+
+### Highlights
+- add Flick Assist coaching overlays and Flick Anatomy post-run replay
+
+### Fixed & Improved
+- avoid Windows icon SendMessageW deadlock and silence Windows audio_worker warnings
 ## v0.1.5 (2026-12-15)
 
 Add in-app self-updater with SHA-256 verification and Windows application icon.
