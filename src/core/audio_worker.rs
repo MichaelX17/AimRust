@@ -25,6 +25,7 @@ pub(crate) struct PcmFormat {
     pub channels: u16,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum AudioJob {
     Warmup,
     Close,

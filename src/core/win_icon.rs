@@ -54,7 +54,7 @@ mod win32 {
             l_param: isize,
         ) -> i32;
         fn GetWindowThreadProcessId(h_wnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
-        fn SendMessageW(h_wnd: *mut c_void, msg: u32, w_param: usize, l_param: isize) -> isize;
+        fn PostMessageW(h_wnd: *mut c_void, msg: u32, w_param: usize, l_param: isize) -> i32;
     }
 
     unsafe extern "system" fn enum_window_proc(hwnd: *mut c_void, lparam: isize) -> i32 {
@@ -69,16 +69,22 @@ mod win32 {
             GetWindowThreadProcessId(hwnd, &mut wnd_pid);
         }
         if wnd_pid == handles.pid {
+            // Use `PostMessageW` (asynchronous) rather than `SendMessageW` (synchronous):
+            // `reveal_primary_window` runs on a Bevy worker thread while the winit main thread
+            // is blocked waiting for the `PostUpdate` schedule to finish, so a cross-thread
+            // `SendMessageW` deadlocks permanently before `window.visible = true` is reached.
             if !handles.small.is_null() {
-                // SAFETY: `hwnd` belongs to this process and `handles.small` is a valid shared HICON.
+                // SAFETY: `hwnd` belongs to this process and `handles.small` is a valid shared HICON
+                // (`LR_SHARED`), so it remains valid until the main thread pumps `WM_SETICON`.
                 unsafe {
-                    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, handles.small as isize);
+                    PostMessageW(hwnd, WM_SETICON, ICON_SMALL, handles.small as isize);
                 }
             }
             if !handles.big.is_null() {
-                // SAFETY: `hwnd` belongs to this process and `handles.big` is a valid shared HICON.
+                // SAFETY: `hwnd` belongs to this process and `handles.big` is a valid shared HICON
+                // (`LR_SHARED`), so it remains valid until the main thread pumps `WM_SETICON`.
                 unsafe {
-                    SendMessageW(hwnd, WM_SETICON, ICON_BIG, handles.big as isize);
+                    PostMessageW(hwnd, WM_SETICON, ICON_BIG, handles.big as isize);
                 }
             }
         }
