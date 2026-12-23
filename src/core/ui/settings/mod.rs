@@ -6,6 +6,8 @@ pub mod chrome;
 pub mod colors;
 pub mod components;
 pub mod crosshair;
+pub mod flick_assist;
+pub mod flick_assist_preview;
 pub mod gun;
 pub mod panorama;
 pub mod sections;
@@ -71,21 +73,10 @@ pub fn settings_screen(
             let side_pad = ((content_width - stage_w) * 0.5).max(0.0);
             let top_pad = ((avail_h - stage_h) * 0.22).clamp(0.0, 56.0).floor();
 
-            let stage_origin = pos2(
-                content_ui.min_rect().left() + side_pad,
-                content_ui.min_rect().top() + top_pad,
-            );
+    let stage_origin = pos2(content_ui.min_rect().left() + side_pad, content_ui.min_rect().top() + top_pad);
             let stage_rect = Rect::from_min_size(stage_origin, vec2(stage_w, stage_h));
             let _ = content_ui.allocate_exact_size(vec2(content_width, avail_h), Sense::hover());
-
-            render_panorama_settings_card(
-                content_ui,
-                stage_rect,
-                &mut ui_state,
-                &mut settings,
-                "GAME SETTINGS",
-                None,
-            );
+            render_panorama_settings_card(content_ui, stage_rect, &mut ui_state, &mut settings, "GAME SETTINGS", None);
         },
     );
 }
@@ -131,6 +122,7 @@ pub fn render_panorama_settings_card(
             state::SettingsTab::AdsSight => 206.0,
             state::SettingsTab::Targets => 150.0,
             state::SettingsTab::Gun => 140.0,
+            state::SettingsTab::FlickAssist => 164.0,
             _ => 0.0,
         }
     };
@@ -159,9 +151,10 @@ pub fn render_panorama_settings_card(
             state::SettingsTab::Targets => {
                 targets::render_target_preview_stage(&mut pin_ui, ui_state.draft.colors.target, &ui_state.draft.target);
             }
-            state::SettingsTab::Gun => {
-                gun::render_gun_preview_stage(&mut pin_ui, ui_state.draft.show_gun, &mut ui_state.draft.gun);
-            }
+            state::SettingsTab::Gun => gun::render_gun_preview_stage(&mut pin_ui, ui_state.draft.show_gun, &mut ui_state.draft.gun),
+            state::SettingsTab::FlickAssist => flick_assist_preview::render_flick_assist_preview_stage(
+                &mut pin_ui, &ui_state.draft.flick_assist, &ui_state.draft.crosshair, ui_state.draft.colors.target,
+            ),
             _ => {}
         }
         let pal = theme::palette();
@@ -175,7 +168,7 @@ pub fn render_panorama_settings_card(
     let scroll_h = (stage_h - HEADER_H - nav_h - pinned_h - FOOTER_H).max(120.0);
     let (scroll_rect, _) =
         stage_ui.allocate_exact_size(vec2(stage_w, scroll_h), Sense::hover());
-    let tab_order = if searching { 8 } else { ui_state.active_tab.order() };
+    let tab_order = if searching { 9 } else { ui_state.active_tab.order() };
     let tab_entrance = theme::content_entrance(
         &ctx,
         "aimrust_settings_tab_entrance",
@@ -184,9 +177,7 @@ pub fn render_panorama_settings_card(
         false,
     );
     let mut scroll_ui = stage_ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(scroll_rect.translate(vec2(tab_entrance.slide_x, 0.0)))
-            .layout(Layout::top_down(Align::Min)),
+        egui::UiBuilder::new().max_rect(scroll_rect.translate(vec2(tab_entrance.slide_x, 0.0))).layout(Layout::top_down(Align::Min)),
     );
     scroll_ui.set_clip_rect(scroll_rect);
     if tab_entrance.opacity < 0.999 {
@@ -201,10 +192,7 @@ pub fn render_panorama_settings_card(
         .show(&mut scroll_ui, |ui| {
             let inner_w = ui.available_width();
             let min_margin = if inner_w < 640.0 { 16.0 } else { 28.0 };
-            let col_w = (inner_w - min_margin * 2.0)
-                .min(MAX_COLUMN_WIDTH)
-                .floor()
-                .max(240.0);
+            let col_w = (inner_w - min_margin * 2.0).min(MAX_COLUMN_WIDTH).floor().max(240.0);
             let col_pad = ((inner_w - col_w) * 0.5).max(0.0);
 
             ui.horizontal(|ui| {

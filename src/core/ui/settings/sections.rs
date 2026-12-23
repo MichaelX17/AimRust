@@ -10,6 +10,8 @@ use crate::core::ui::{fonts, theme};
 use super::ads_sight;
 use super::aim;
 use super::crosshair::render_crosshair_stage;
+use super::flick_assist;
+use super::flick_assist_preview;
 use super::gun;
 use super::panorama::{
     panorama_color_row, panorama_dropdown_row, panorama_slider_f32_row, panorama_slider_u32_row,
@@ -82,57 +84,33 @@ pub enum SettingItem {
     GunOpacity,
     GunColorPresets,
     GunCustomColor,
+    // Flick Assist
+    FlickAssistMaster,
+    FlickAssistPresets,
+    FlickAssistVisuals,
+    FlickAssistTuning,
 }
 
 impl SettingItem {
-    pub const ALL: [Self; 47] = [
-        Self::WindowMode,
-        Self::VSync,
-        Self::FpsCap,
-        Self::Msaa,
-        Self::AudioEnabled,
-        Self::AudioVolume,
-        Self::HoldToAds,
-        Self::Recoil,
-        Self::CameraShake,
-        Self::FloorColor,
-        Self::CeilingColor,
-        Self::WallsColor,
-        Self::UiAccent,
-        Self::AutoUpdateCheck,
-        Self::AppUpdates,
-        Self::SensGame,
-        Self::Sensitivity,
-        Self::MouseDpi,
-        Self::FovH,
-        Self::CrosshairSize,
-        Self::CrosshairThickness,
-        Self::CrosshairGap,
-        Self::CrosshairStyle,
-        Self::CrosshairColor,
-        Self::CrosshairOutline,
-        Self::AdsSightStyle,
-        Self::AdsSightScale,
-        Self::AdsSightOpacity,
-        Self::AdsSightDropShadow,
-        Self::AdsSightDropShadowOpacity,
-        Self::AdsSightCustomColor,
-        Self::AdsSightColor,
-        Self::TargetColorPresets,
-        Self::TargetColor,
-        Self::TargetTexture,
-        Self::TargetOpacity,
-        Self::TargetStroke,
-        Self::TargetStrokeColor,
-        Self::TargetOuterGlow,
-        Self::TargetGlowColor,
-        Self::ShowGun,
-        Self::GunHand,
-        Self::GunOffsetX,
-        Self::GunOffsetY,
-        Self::GunOpacity,
-        Self::GunColorPresets,
-        Self::GunCustomColor,
+    pub const ALL: [Self; 51] = [
+        Self::WindowMode, Self::VSync, Self::FpsCap, Self::Msaa,
+        Self::AudioEnabled, Self::AudioVolume,
+        Self::HoldToAds, Self::Recoil, Self::CameraShake,
+        Self::FloorColor, Self::CeilingColor, Self::WallsColor,
+        Self::UiAccent, Self::AutoUpdateCheck, Self::AppUpdates,
+        Self::SensGame, Self::Sensitivity, Self::MouseDpi, Self::FovH,
+        Self::CrosshairSize, Self::CrosshairThickness, Self::CrosshairGap,
+        Self::CrosshairStyle, Self::CrosshairColor, Self::CrosshairOutline,
+        Self::AdsSightStyle, Self::AdsSightScale, Self::AdsSightOpacity,
+        Self::AdsSightDropShadow, Self::AdsSightDropShadowOpacity,
+        Self::AdsSightCustomColor, Self::AdsSightColor,
+        Self::TargetColorPresets, Self::TargetColor, Self::TargetTexture,
+        Self::TargetOpacity, Self::TargetStroke, Self::TargetStrokeColor,
+        Self::TargetOuterGlow, Self::TargetGlowColor,
+        Self::ShowGun, Self::GunHand, Self::GunOffsetX, Self::GunOffsetY,
+        Self::GunOpacity, Self::GunColorPresets, Self::GunCustomColor,
+        Self::FlickAssistMaster, Self::FlickAssistPresets,
+        Self::FlickAssistVisuals, Self::FlickAssistTuning,
     ];
 
     pub const fn section(self) -> SettingsSection {
@@ -141,38 +119,22 @@ impl SettingItem {
             Self::Msaa => SettingsSection::VideoAdvanced,
             Self::AudioEnabled | Self::AudioVolume => SettingsSection::AudioSound,
             Self::HoldToAds | Self::Recoil | Self::CameraShake => SettingsSection::GameCombat,
-            Self::FloorColor | Self::CeilingColor | Self::WallsColor => {
-                SettingsSection::GameEnvironment
-            }
+            Self::FloorColor | Self::CeilingColor | Self::WallsColor => SettingsSection::GameEnvironment,
             Self::UiAccent | Self::AutoUpdateCheck | Self::AppUpdates => SettingsSection::GameUi,
-            Self::SensGame | Self::Sensitivity | Self::MouseDpi | Self::FovH => {
-                SettingsSection::AimSensitivity
-            }
-            Self::CrosshairSize | Self::CrosshairThickness | Self::CrosshairGap => {
-                SettingsSection::CrosshairGeometry
-            }
-            Self::CrosshairStyle | Self::CrosshairColor | Self::CrosshairOutline => {
-                SettingsSection::CrosshairStyle
-            }
+            Self::SensGame | Self::Sensitivity | Self::MouseDpi | Self::FovH => SettingsSection::AimSensitivity,
+            Self::CrosshairSize | Self::CrosshairThickness | Self::CrosshairGap => SettingsSection::CrosshairGeometry,
+            Self::CrosshairStyle | Self::CrosshairColor | Self::CrosshairOutline => SettingsSection::CrosshairStyle,
             Self::AdsSightStyle => SettingsSection::AdsSightGallery,
-            Self::AdsSightScale
-            | Self::AdsSightOpacity
-            | Self::AdsSightDropShadow
-            | Self::AdsSightDropShadowOpacity
-            | Self::AdsSightCustomColor
-            | Self::AdsSightColor => SettingsSection::AdsSightTuning,
-            Self::TargetColorPresets
-            | Self::TargetColor
-            | Self::TargetTexture
-            | Self::TargetOpacity => SettingsSection::TargetsAppearance,
+            Self::AdsSightScale | Self::AdsSightOpacity | Self::AdsSightDropShadow
+            | Self::AdsSightDropShadowOpacity | Self::AdsSightCustomColor | Self::AdsSightColor => SettingsSection::AdsSightTuning,
+            Self::TargetColorPresets | Self::TargetColor | Self::TargetTexture | Self::TargetOpacity => SettingsSection::TargetsAppearance,
             Self::TargetStroke | Self::TargetStrokeColor => SettingsSection::TargetsStroke,
             Self::TargetOuterGlow | Self::TargetGlowColor => SettingsSection::TargetsGlow,
-            Self::ShowGun | Self::GunHand | Self::GunOffsetX | Self::GunOffsetY => {
-                SettingsSection::GunViewmodel
-            }
-            Self::GunOpacity | Self::GunColorPresets | Self::GunCustomColor => {
-                SettingsSection::GunAppearance
-            }
+            Self::ShowGun | Self::GunHand | Self::GunOffsetX | Self::GunOffsetY => SettingsSection::GunViewmodel,
+            Self::GunOpacity | Self::GunColorPresets | Self::GunCustomColor => SettingsSection::GunAppearance,
+            Self::FlickAssistMaster | Self::FlickAssistPresets => SettingsSection::FlickAssistPresets,
+            Self::FlickAssistVisuals => SettingsSection::FlickAssistVisuals,
+            Self::FlickAssistTuning => SettingsSection::FlickAssistTuning,
         }
     }
 
@@ -225,6 +187,10 @@ impl SettingItem {
             Self::GunOpacity => "gun opacity alpha transparency transparent fade viewmodel weapon",
             Self::GunColorPresets => "gun color preset skin finish paint pistol weapon",
             Self::GunCustomColor => "gun custom color rgb skin paint pistol weapon",
+            Self::FlickAssistMaster => "flick assist overlay coaching enable alpha transparency",
+            Self::FlickAssistPresets => "flick assist presets beginner path focus stop micro timing full",
+            Self::FlickAssistVisuals => "flick assist path line trail deviation landing zone ring micro halo speed gauge overshoot undershoot shot timing hesitation chain",
+            Self::FlickAssistTuning => "flick assist hesitation threshold ms landing zone scale tuning",
         }
     }
 
@@ -259,6 +225,7 @@ pub fn render_settings_body(
                 | SettingsSection::AdsSightPreview
                 | SettingsSection::TargetsPreview
                 | SettingsSection::GunPreview
+                | SettingsSection::FlickAssistPreview
         ) {
             continue;
         }
@@ -359,6 +326,14 @@ fn render_search_results(
             SettingsSection::GunViewmodel | SettingsSection::GunAppearance
         )
     });
+    let has_flick = matches.iter().any(|item| {
+        matches!(
+            item.section(),
+            SettingsSection::FlickAssistPresets
+                | SettingsSection::FlickAssistVisuals
+                | SettingsSection::FlickAssistTuning
+        )
+    });
     if has_crosshair {
         ui.add_space(4.0);
         render_crosshair_stage(ui, &state.draft.crosshair, &mut state.crosshair_backdrop);
@@ -379,6 +354,12 @@ fn render_search_results(
     if has_gun {
         ui.add_space(4.0);
         gun::render_gun_preview_stage(ui, state.draft.show_gun, &mut state.draft.gun);
+    }
+    if has_flick {
+        ui.add_space(4.0);
+        flick_assist_preview::render_flick_assist_preview_stage(
+            ui, &state.draft.flick_assist, &state.draft.crosshair, state.draft.colors.target,
+        );
     }
 
     let mut last_section: Option<SettingsSection> = None;
@@ -890,36 +871,14 @@ fn render_item(
         SettingItem::GunOffsetX => {
             ui.add_enabled_ui(state.draft.show_gun, |ui| {
                 let mut x_cm = state.draft.gun.offset_x * 100.0;
-                let base_cm = committed.gun.offset_x * 100.0;
-                panorama_slider_f32_row(
-                    ui,
-                    "gun_offset_x",
-                    "Position X",
-                    Some("Horizontal shift"),
-                    &mut x_cm,
-                    base_cm,
-                    -12.0..=12.0,
-                    1,
-                    " cm",
-                );
+                panorama_slider_f32_row(ui, "gun_offset_x", "Position X", Some("Horizontal shift"), &mut x_cm, committed.gun.offset_x * 100.0, -12.0..=12.0, 1, " cm");
                 state.draft.gun.offset_x = (x_cm * 0.01).clamp(-0.12, 0.12);
             });
         }
         SettingItem::GunOffsetY => {
             ui.add_enabled_ui(state.draft.show_gun, |ui| {
                 let mut y_cm = state.draft.gun.offset_y * 100.0;
-                let base_cm = committed.gun.offset_y * 100.0;
-                panorama_slider_f32_row(
-                    ui,
-                    "gun_offset_y",
-                    "Position Y",
-                    Some("Vertical shift"),
-                    &mut y_cm,
-                    base_cm,
-                    -12.0..=12.0,
-                    1,
-                    " cm",
-                );
+                panorama_slider_f32_row(ui, "gun_offset_y", "Position Y", Some("Vertical shift"), &mut y_cm, committed.gun.offset_y * 100.0, -12.0..=12.0, 1, " cm");
                 state.draft.gun.offset_y = (y_cm * 0.01).clamp(-0.12, 0.12);
             });
         }
@@ -927,17 +886,7 @@ fn render_item(
             ui.add_enabled_ui(state.draft.show_gun, |ui| {
                 let mut pct = (state.draft.gun.opacity * 100.0).round() as u32;
                 let base_pct = (committed.gun.opacity * 100.0).round() as u32;
-                panorama_slider_u32_row(
-                    ui,
-                    "gun_opacity",
-                    "Opacity",
-                    Some("Viewmodel transparency"),
-                    &mut pct,
-                    base_pct,
-                    10..=100,
-                    "%",
-                    None,
-                );
+                panorama_slider_u32_row(ui, "gun_opacity", "Opacity", Some("Viewmodel transparency"), &mut pct, base_pct, 10..=100, "%", None);
                 state.draft.gun.opacity = (pct as f32 * 0.01).clamp(0.10, 1.0);
             });
         }
@@ -950,6 +899,18 @@ fn render_item(
             ui.add_enabled_ui(state.draft.show_gun, |ui| {
                 gun::render_gun_custom_color_row(ui, &mut state.draft.gun, &committed.gun);
             });
+        }
+        SettingItem::FlickAssistMaster => {
+            flick_assist::render_master_controls(ui, &mut state.draft.flick_assist, &committed.flick_assist);
+        }
+        SettingItem::FlickAssistPresets => {
+            flick_assist::render_preset_pills(ui, &mut state.draft.flick_assist);
+        }
+        SettingItem::FlickAssistVisuals => {
+            flick_assist::render_visuals_grid(ui, &mut state.draft.flick_assist, &committed.flick_assist);
+        }
+        SettingItem::FlickAssistTuning => {
+            flick_assist::render_tuning_controls(ui, &mut state.draft.flick_assist, &committed.flick_assist);
         }
     }
 }

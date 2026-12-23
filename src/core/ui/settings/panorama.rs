@@ -273,7 +273,7 @@ pub fn panorama_slider_u32_row(
 }
 
 /// Bespoke CS:GO-style thin horizontal slider rail with smooth hover/drag thumb.
-fn sleek_slider_rail(ui: &mut egui::Ui, id: Id, width: f32, norm_val: f32) -> Option<f32> {
+pub(super) fn sleek_slider_rail(ui: &mut egui::Ui, id: Id, width: f32, norm_val: f32) -> Option<f32> {
     let pal = theme::palette();
     let enabled = ui.is_enabled();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click_and_drag());

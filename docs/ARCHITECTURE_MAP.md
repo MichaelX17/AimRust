@@ -18,6 +18,7 @@ src/
 - **Camera, Controls & Arena:** `src/core/camera.rs`, `src/core/input.rs`, `src/core/ads.rs`, `src/core/ads_sight.rs`, `src/core/settings.rs` (runtime `HeadhunterAdsState` only — not persistence), `src/core/video.rs`, `src/core/win_icon.rs`, `src/core/arena.rs`.
 - **Audio:** `src/core/audio.rs`, `src/core/audio_worker.rs` — PCM16 hit/miss synthesis & background worker playback.
 - **Adaptive Sensitivity Finder:** `src/core/sens_finder/` — drills, metrics, aggregation, scoring, optimizer, game profiles, calibration, insights, history, and types.
+- **Flick Telemetry & Kinematics:** `src/core/flick/` — headless Flick Assist configuration (`config.rs`), live/session types (`types.rs`), pure angular kinematics & classification (`math.rs`), and Click-mode recorder (`recorder.rs`, `FlickPlugin`).
 - **Discord IPC:** `src/core/discord/` — zero-dependency Discord Rich Presence IPC client (`DiscordIpcPlugin`).
 - **Self-Updater:** `src/core/updater/` — zero-dependency cross-platform (Windows `.zip`/`.exe` + Linux `.AppImage`) GitHub Releases self-updater (`UpdaterPlugin`: `version`, `sha256`, `json`, `github`, `stage`, `windows`, `linux`).
 
@@ -34,7 +35,7 @@ src/
   - `src/core/ui/theme_palette.rs` — `UiPalette` derived from `AppearanceCfg`, cached via `theme_palette::current()`.
   - `src/core/ui/theme.rs`, `src/core/ui/widgets.rs`, `src/core/ui/fonts.rs`, `src/core/ui/icons.rs`.
   - Overlays & controls: `src/core/ui/hud.rs`, `src/core/ui/pause.rs`, `src/core/ui/pause_widgets.rs`, `src/core/ui/exit_modal.rs`, `src/core/ui/update_modal.rs`, `src/core/ui/update_modal_card.rs`, `src/core/ui/palette.rs`, `src/core/ui/animated_bg.rs`, `src/core/ui/time_select.rs`, `src/core/ui/time_select_toggles.rs`, `src/core/ui/crosshair.rs`, `src/core/ui/crosshair_preview.rs`, `src/core/ui/scope/`, `src/core/ui/sandbox_overlay.rs`.
-- **Screen Submodules:** `src/core/ui/menu/`, `src/core/ui/settings/`, `src/core/ui/appearance/`, `src/core/ui/results/`, `src/core/ui/task_select/`, `src/core/ui/sens_finder/`.
+- **Screen Submodules:** `src/core/ui/menu/`, `src/core/ui/settings/`, `src/core/ui/appearance/`, `src/core/ui/results/`, `src/core/ui/task_select/`, `src/core/ui/sens_finder/`, `src/core/ui/flick_assist/`.
 
 ## 3D Props & Arenas
 - **Props:** `src/props/mod.rs`, `src/props/targets.rs`, `src/props/target_glow.rs`, `src/props/gun.rs`, `src/props/environment.rs`, `src/props/particles.rs`.

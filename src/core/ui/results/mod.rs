@@ -1,5 +1,7 @@
 pub mod accuracy_chart_card;
 pub mod components;
+pub mod flick_anatomy;
+pub mod flick_replay_card;
 pub mod layout;
 pub mod score_chart_card;
 pub mod session_card;
@@ -12,14 +14,16 @@ use bevy_egui::EguiContexts;
 use bevy_egui::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
 use crate::core::config::Settings;
+use crate::core::flick::FlickSessionData;
 use crate::core::round::RoundTimer;
 use crate::core::score::{RoundScore, scoring_mode};
 use crate::core::state::AppState;
 use crate::core::storage::{LastOutcome, Scores};
-use crate::core::task_api::{SelectedTask, TaskRegistry};
-use crate::core::ui::widgets;
+use crate::core::task_api::{ScoringMode, SelectedTask, TaskRegistry};
+use crate::core::ui::{theme, widgets};
 
 use accuracy_chart_card::render_accuracy_chart_card;
+use flick_replay_card::FlickReplayState;
 use layout::{ACTIONS_HEIGHT, SECTION_GAP, render_actions, render_twin_row};
 use score_chart_card::render_score_chart_card;
 use session_card::{SessionCardParams, render_session_card};
@@ -28,11 +32,21 @@ use stats_card::render_stats_card;
 const FADE_DURATION: f32 = 1.5;
 const INPUT_LOCKOUT: f32 = 1.5;
 
+/// Active tab on the Results screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultsViewTab {
+    #[default]
+    Overview,
+    FlickAnatomy,
+}
+
 /// Drives the smooth fade-out into the Results screen and brief input lockout
 /// so click/key inertia from the finished round never accidentally restarts.
 #[derive(Resource, Default)]
 pub struct ResultsTransition {
     pub elapsed: f32,
+    pub active_tab: ResultsViewTab,
+    pub replay: FlickReplayState,
 }
 
 impl ResultsTransition {
@@ -43,6 +57,8 @@ impl ResultsTransition {
 
 pub fn reset_results_transition(mut transition: ResMut<ResultsTransition>) {
     transition.elapsed = 0.0;
+    transition.active_tab = ResultsViewTab::Overview;
+    transition.replay = FlickReplayState::default();
 }
 
 pub fn tick_results_transition(time: Res<Time>, mut transition: ResMut<ResultsTransition>) {
@@ -58,13 +74,14 @@ pub struct ResultsData<'w> {
     scores: Res<'w, Scores>,
     last: Res<'w, LastOutcome>,
     settings: Res<'w, Settings>,
-    transition: Res<'w, ResultsTransition>,
+    flick_session: Res<'w, FlickSessionData>,
+    transition: ResMut<'w, ResultsTransition>,
 }
 
 pub fn results_ui(
     mut contexts: EguiContexts,
     windows: Query<&Window, With<PrimaryWindow>>,
-    data: ResultsData,
+    mut data: ResultsData,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -98,10 +115,14 @@ pub fn results_ui(
         scores,
         last,
         settings,
-        ..
-    } = data;
-
-    let mode = scoring_mode(&registry, &selected);
+        flick_session,
+        transition,
+    } = &mut data;
+    let mode = scoring_mode(registry, selected);
+    let has_flick_anatomy = mode == ScoringMode::Click && !flick_session.flicks.is_empty();
+    if !has_flick_anatomy {
+        transition.active_tab = ResultsViewTab::Overview;
+    }
     let duration = timer.duration.round().max(0.0) as u32;
     let duration_key = duration.to_string();
     let task_name = registry
@@ -158,48 +179,89 @@ pub fn results_ui(
                 let top_pad = ((inner.y - total_h) * 0.42).clamp(6.0, 40.0);
                 ui.add_space(top_pad);
 
-                // 1. Top Hero Card: Achieved Score & Highest Score
-                render_session_card(
-                    ui,
-                    Vec2::new(content_width, hero_h),
-                    SessionCardParams {
-                        task_name,
-                        duration,
-                        mode,
-                        score: &score,
-                        timer: &timer,
-                        highest_score,
-                        new_best: last.new_best,
-                        doa_failed,
-                    },
-                );
-                ui.add_space(SECTION_GAP);
+                if has_flick_anatomy {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let ov_tone = if transition.active_tab == ResultsViewTab::Overview {
+                            theme::ButtonTone::Primary
+                        } else {
+                            theme::ButtonTone::Secondary
+                        };
+                        let fa_tone = if transition.active_tab == ResultsViewTab::FlickAnatomy {
+                            theme::ButtonTone::Primary
+                        } else {
+                            theme::ButtonTone::Secondary
+                        };
+                        if theme::pill_action(ui, None, "Overview", ov_tone, 30.0).clicked() {
+                            transition.active_tab = ResultsViewTab::Overview;
+                        }
+                        if theme::pill_action(ui, None, "Flick Anatomy", fa_tone, 30.0).clicked() {
+                            transition.active_tab = ResultsViewTab::FlickAnatomy;
+                        }
+                    });
+                    ui.add_space(SECTION_GAP);
+                }
 
-                // 2. Two Point Graphs: Last 5 Scores & Last 5 Accuracy %
-                if is_wide {
-                    render_twin_row(
+                if transition.active_tab == ResultsViewTab::FlickAnatomy && has_flick_anatomy {
+                    flick_anatomy::render_flick_anatomy_tab(
                         ui,
                         content_width,
-                        chart_h,
-                        SECTION_GAP,
-                        |ui, sz| render_score_chart_card(ui, sz, task_scores),
-                        |ui, sz| render_accuracy_chart_card(ui, sz, task_scores),
+                        flick_session,
+                        &mut transition.replay,
+                        interactive,
+                        settings.flick_assist.landing_zone_scale,
                     );
+                    ui.add_space(SECTION_GAP + 6.0);
                 } else {
-                    render_score_chart_card(ui, Vec2::new(content_width, chart_h), task_scores);
+                    // 1. Top Hero Card: Achieved Score & Highest Score
+                    render_session_card(
+                        ui,
+                        Vec2::new(content_width, hero_h),
+                        SessionCardParams {
+                            task_name,
+                            duration,
+                            mode,
+                            score,
+                            timer,
+                            highest_score,
+                            new_best: last.new_best,
+                            doa_failed,
+                        },
+                    );
                     ui.add_space(SECTION_GAP);
-                    render_accuracy_chart_card(ui, Vec2::new(content_width, chart_h), task_scores);
-                }
-                ui.add_space(SECTION_GAP);
 
-                // 3. Stylized Resume: AVG Points (Last 5), AVG Accuracy (Last 5), Hits, Shots
-                render_stats_card(
-                    ui,
-                    Vec2::new(content_width, resume_h),
-                    &score,
-                    task_scores,
-                );
-                ui.add_space(SECTION_GAP + 6.0);
+                    // 2. Two Point Graphs: Last 5 Scores & Last 5 Accuracy %
+                    if is_wide {
+                        render_twin_row(
+                            ui,
+                            content_width,
+                            chart_h,
+                            SECTION_GAP,
+                            |ui, sz| render_score_chart_card(ui, sz, task_scores),
+                            |ui, sz| render_accuracy_chart_card(ui, sz, task_scores),
+                        );
+                    } else {
+                        render_score_chart_card(ui, Vec2::new(content_width, chart_h), task_scores);
+                        ui.add_space(SECTION_GAP);
+                        render_accuracy_chart_card(ui, Vec2::new(content_width, chart_h), task_scores);
+                    }
+                    ui.add_space(SECTION_GAP);
+
+                    // 3. Stylized Resume: AVG Points (Last 5), AVG Accuracy (Last 5), Hits, Shots
+                    render_stats_card(
+                        ui,
+                        Vec2::new(content_width, resume_h),
+                        score,
+                        task_scores,
+                    );
+                    if has_flick_anatomy {
+                        ui.add_space(SECTION_GAP);
+                        if flick_anatomy::render_overview_summary_strip(ui, content_width, flick_session) {
+                            transition.active_tab = ResultsViewTab::FlickAnatomy;
+                        }
+                    }
+                    ui.add_space(SECTION_GAP + 6.0);
+                }
 
                 // 4. Stylized Go Menu & Play Again Action Bar
                 render_actions(ui, content_width, interactive, &mut next_state);

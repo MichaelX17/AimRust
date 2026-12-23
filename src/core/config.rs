@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub use crate::core::ads_sight::{AdsSightCfg, AdsSightStyle};
+pub use crate::core::flick::FlickAssistCfg;
 pub use crate::core::sens_finder::game_profiles::GameId;
 use crate::core::paths;
 
@@ -24,6 +25,7 @@ pub struct Settings {
     pub target: TargetCfg,
     pub gun: GunCfg,
     pub ads_sight: AdsSightCfg,
+    pub flick_assist: FlickAssistCfg,
     pub show_gun: bool,
     pub hold_to_ads: bool,
     pub recoil_enabled: bool,
@@ -48,6 +50,7 @@ impl Default for Settings {
             target: TargetCfg::default(),
             gun: GunCfg::default(),
             ads_sight: AdsSightCfg::default(),
+            flick_assist: FlickAssistCfg::default(),
             show_gun: true,
             hold_to_ads: true,
             recoil_enabled: true,

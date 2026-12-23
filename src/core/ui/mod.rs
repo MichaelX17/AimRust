@@ -10,6 +10,7 @@ pub mod appearance;
 pub mod crosshair;
 pub mod crosshair_preview;
 pub mod exit_modal;
+pub mod flick_assist;
 pub mod fonts;
 pub mod hud;
 pub mod icons;
@@ -109,6 +110,7 @@ impl Plugin for UiPlugin {
                     hud::countdown_ui.run_if(crate::core::round::in_countdown),
                     sens_finder::sens_finder_hud_ui.run_if(in_state(AppState::SensFinderPlaying)),
                     sens_finder::sens_finder_pause_ui.run_if(in_state(AppState::SensFinderPaused)),
+                    flick_assist::flick_assist_ui.run_if(in_state(AppState::Playing)),
                     crosshair::crosshair_ui.run_if(in_gameplay),
                     scope::scope_ui.run_if(in_gameplay),
                     pause::pause_ui.run_if(in_state(AppState::Paused)),

@@ -16,10 +16,11 @@ pub enum SettingsTab {
     AdsSight,
     Targets,
     Gun,
+    FlickAssist,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Video,
         Self::Audio,
         Self::Game,
@@ -28,6 +29,7 @@ impl SettingsTab {
         Self::AdsSight,
         Self::Targets,
         Self::Gun,
+        Self::FlickAssist,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -40,6 +42,7 @@ impl SettingsTab {
             Self::AdsSight => "ADS Sight",
             Self::Targets => "Targets",
             Self::Gun => "Gun",
+            Self::FlickAssist => "Flick Assist",
         }
     }
 
@@ -53,6 +56,7 @@ impl SettingsTab {
             Self::AdsSight => 5,
             Self::Targets => 6,
             Self::Gun => 7,
+            Self::FlickAssist => 8,
         }
     }
 
@@ -87,6 +91,12 @@ impl SettingsTab {
                 SettingsSection::GunViewmodel,
                 SettingsSection::GunAppearance,
             ],
+            Self::FlickAssist => &[
+                SettingsSection::FlickAssistPreview,
+                SettingsSection::FlickAssistPresets,
+                SettingsSection::FlickAssistVisuals,
+                SettingsSection::FlickAssistTuning,
+            ],
         }
     }
 }
@@ -114,6 +124,10 @@ pub enum SettingsSection {
     GunPreview,
     GunViewmodel,
     GunAppearance,
+    FlickAssistPreview,
+    FlickAssistPresets,
+    FlickAssistVisuals,
+    FlickAssistTuning,
 }
 
 impl SettingsSection {
@@ -139,6 +153,10 @@ impl SettingsSection {
             Self::GunPreview => "Viewmodel Preview",
             Self::GunViewmodel => "Viewmodel Position",
             Self::GunAppearance => "Opacity & Color",
+            Self::FlickAssistPreview => "Live Flick Preview",
+            Self::FlickAssistPresets => "Flick Assist & Presets",
+            Self::FlickAssistVisuals => "Visual Coaching Cues (10)",
+            Self::FlickAssistTuning => "Thresholds & Zones",
         }
     }
 }
@@ -293,6 +311,7 @@ pub fn count_changed_settings(draft: &Settings, committed: &Settings) -> usize {
                 > 1e-3,
         draft.ads_sight.use_custom_color != committed.ads_sight.use_custom_color,
         draft.ads_sight.use_custom_color && draft.ads_sight.color != committed.ads_sight.color,
+        draft.flick_assist != committed.flick_assist,
     ]
     .into_iter()
     .filter(|&changed| changed)

@@ -9,6 +9,7 @@ mod audio_worker;
 pub mod camera;
 pub mod config;
 pub mod discord;
+pub mod flick;
 pub mod hit;
 pub mod hit_zone;
 pub mod input;
@@ -44,6 +45,7 @@ impl Plugin for CorePlugin {
                 round::RoundPlugin,
                 input::InputPlugin,
                 hit::HitPlugin,
+                flick::FlickPlugin,
                 score::ScorePlugin,
                 sens_finder::SensFinderPlugin,
                 storage::StoragePlugin,
